@@ -1,0 +1,14 @@
+.env
+.env.*
+.git
+.venv
+venv
+__pycache__
+*.pyc
+.pytest_cache
+probe_report.json
+tests
+n8n
+scripts
+*.md
+*.html

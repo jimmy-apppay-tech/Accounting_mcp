@@ -1,0 +1,751 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Xero Accounting MCP Spec</title>
+<style>
+  :root {
+    --bg: #f8fafc;
+    --sidebar: #ffffff;
+    --card: #ffffff;
+    --card-hover: #f0f9ff;
+    --border: #e2e8f0;
+    --text: #1e293b;
+    --muted: #64748b;
+    --accent: #0284c7;
+    --accent-bg: #e0f2fe;
+    --read-bg: #dcfce7;
+    --read-fg: #166534;
+    --write-bg: #fef3c7;
+    --write-fg: #92400e;
+    --danger-bg: #fee2e2;
+    --danger-fg: #991b1b;
+    --unsup-bg: #fce7f3;
+    --unsup-fg: #9d174d;
+    --lim-bg: #ffedd5;
+    --lim-fg: #9a3412;
+    --alt-bg: #e0f2fe;
+    --alt-fg: #075985;
+    --work-bg: #ede9fe;
+    --work-fg: #5b21b6;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); display: flex; min-height: 100vh; }
+  /* Sidebar */
+  .sidebar { width: 210px; background: var(--sidebar); border-right: 1px solid var(--border); padding: 18px 12px; flex-shrink: 0; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+  .brand { font-size: 1rem; font-weight: 700; padding: 0 10px 16px; border-bottom: 1px solid var(--border); margin-bottom: 16px; color: #0f172a; }
+  .brand small { display: block; font-weight: 400; font-size: 0.75rem; color: var(--muted); margin-top: 2px; }
+  .nav-label { font-size: 0.7rem; font-weight: 700; letter-spacing: 0.08em; color: var(--muted); padding: 0 10px 8px; text-transform: uppercase; }
+  .nav-item { display: flex; justify-content: space-between; align-items: center; width: 100%; background: none; border: none; color: var(--muted); padding: 9px 12px; border-radius: 8px; cursor: pointer; font-size: 0.88rem; text-align: left; margin-bottom: 2px; transition: 0.15s; }
+  .nav-item:hover { background: var(--card-hover); color: var(--text); }
+  .nav-item.active { background: var(--accent-bg); color: #0f172a; font-weight: 600; }
+  .nav-count { font-size: 0.78rem; color: var(--muted); }
+  .nav-item.active .nav-count { color: var(--accent); }
+  .nav-divider { height: 1px; background: var(--border); margin: 14px 10px; }
+  /* Main */
+  .main { flex: 1; min-width: 0; padding: 24px 28px; }
+  .header-row { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+  h1 { margin: 0; font-size: 1.6rem; color: #0f172a; }
+  .subtitle { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
+  .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .search { background: var(--card); border: 1px solid var(--border); color: var(--text); padding: 8px 12px; border-radius: 8px; font-size: 0.88rem; width: 230px; outline: none; }
+  .search:focus { border-color: var(--accent); }
+  .pill { background: var(--card); border: 1px solid var(--border); color: var(--muted); padding: 6px 12px; border-radius: 999px; font-size: 0.8rem; cursor: pointer; }
+  .pill.active { background: var(--accent-bg); border-color: var(--accent); color: #0f172a; font-weight: 600; }
+  .pill-unsup.active { background: var(--unsup-bg); border-color: #db2777; color: var(--unsup-fg); }
+  /* Grid */
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; display: flex; flex-direction: column; justify-content: space-between; gap: 14px; transition: 0.15s; }
+  .card:hover { background: var(--card-hover); border-color: #7dd3fc; }
+  .card.is-unsup { border-left: 4px solid #db2777; background: #fffbfd; }
+  .card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+  .tool-name { font-size: 0.92rem; font-weight: 600; color: #0f172a; word-break: break-word; }
+  .badges { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
+  .badge { font-size: 0.71rem; font-weight: 600; padding: 3px 8px; border-radius: 999px; white-space: nowrap; }
+  .badge-Read { background: var(--read-bg); color: var(--read-fg); }
+  .badge-Write { background: var(--write-bg); color: var(--write-fg); }
+  .badge-Destructive { background: var(--danger-bg); color: var(--danger-fg); }
+  .badge-Direct { background: var(--read-bg); color: var(--read-fg); }
+  .badge-Alternative { background: var(--alt-bg); color: var(--alt-fg); }
+  .badge-Limited { background: var(--lim-bg); color: var(--lim-fg); }
+  .badge-Workaround { background: var(--work-bg); color: var(--work-fg); }
+  .badge-UNSUPPORTED { background: var(--unsup-bg); color: var(--unsup-fg); border: 1px solid #fbcfe8; }
+  .card-desc { font-size: 0.88rem; color: var(--muted); line-height: 1.45; }
+  .card-actions { display: flex; justify-content: space-between; align-items: center; padding-top: 6px; border-top: 1px solid var(--border); }
+  .btn-link { background: none; border: none; color: var(--accent); font-size: 0.84rem; font-weight: 600; cursor: pointer; padding: 4px 0; }
+  .btn-link:hover { text-decoration: underline; }
+  .btn-copy { background: #f1f5f9; border: 1px solid var(--border); color: var(--text); font-size: 0.8rem; padding: 5px 11px; border-radius: 7px; cursor: pointer; }
+  .btn-copy:hover { background: #e2e8f0; }
+  /* Panels */
+  .panel { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 22px; margin-bottom: 20px; }
+  .panel h2 { margin-top: 0; font-size: 1.15rem; color: #0f172a; }
+  .panel table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+  .panel th, .panel td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); font-size: 0.86rem; }
+  .panel th { color: var(--muted); font-weight: 600; }
+  .panel code, .modal code { background: #f1f5f9; color: #0369a1; padding: 2px 6px; border-radius: 4px; font-size: 0.84em; }
+  .panel pre, .modal pre { background: #f1f5f9; border: 1px solid var(--border); padding: 12px; border-radius: 8px; overflow-x: auto; font-size: 0.8rem; color: #1e293b; }
+  .note { background: #f0f9ff; border: 1px solid #bae6fd; border-radius: 8px; padding: 12px 14px; font-size: 0.85rem; color: #0c4a6e; margin: 12px 0; line-height: 1.5; }
+  .note-warn { background: #fdf2f8; border: 1px solid #fbcfe8; color: #831843; }
+  /* Modal */
+  .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.65); display: none; align-items: center; justify-content: center; padding: 20px; z-index: 50; }
+  .modal-backdrop.open { display: flex; }
+  .modal { background: var(--sidebar); border: 1px solid var(--border); border-radius: 14px; max-width: 740px; width: 100%; max-height: 88vh; overflow-y: auto; padding: 24px; }
+  .modal-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
+  .modal-close { background: var(--card); border: 1px solid var(--border); color: var(--text); width: 32px; height: 32px; border-radius: 8px; cursor: pointer; font-size: 1rem; }
+  .field-label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 14px 0 4px; font-weight: 700; }
+  .field-val { font-size: 0.88rem; color: var(--text); line-height: 1.5; }
+  .view-toggle { display: flex; background: var(--card); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .view-btn { background: none; border: none; color: var(--muted); padding: 6px 12px; font-size: 0.8rem; cursor: pointer; }
+  .view-btn.active { background: var(--accent-bg); color: #0f172a; font-weight: 600; }
+  .spec-table { width: 100%; table-layout: fixed; border-collapse: collapse; background: var(--card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .spec-table th, .spec-table td { overflow-wrap: break-word; word-break: normal; text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; font-size: 0.83rem; }
+  .spec-table th:nth-child(1) { width: 17%; }
+  .spec-table th:nth-child(2) { width: 8%; }
+  .spec-table th:nth-child(3) { width: 11%; }
+  .spec-table th:nth-child(4) { width: 19%; }
+  .spec-table th:nth-child(5) { width: 17%; }
+  .spec-table th:nth-child(6) { width: 16%; }
+  .spec-table th:nth-child(7) { width: 12%; }
+  .spec-table th { background: #f0f9ff; color: #075985; font-weight: 600; }
+  .spec-table tr.row-unsup { background: #fffbfd; }
+  .spec-table tr:last-child td { border-bottom: none; }
+  .spec-table code { background: #f1f5f9; color: #0369a1; padding: 2px 5px; border-radius: 4px; font-size: 0.82em; }
+  .muted { color: var(--muted); }
+  @media (max-width: 800px) { body { flex-direction: column; } .sidebar { width: 100%; height: auto; position: static; } .main { padding: 20px; } }
+</style>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">Xero MCP<small>Shared Contract · 58 Tools</small></div>
+    <div class="nav-label">Overview</div>
+    <button class="nav-item" data-view="overview"><span>What It Can Do</span></button>
+    <div class="nav-divider"></div>
+    <div class="nav-label">Browse by Section</div>
+    <div id="nav-sections"></div>
+    <div class="nav-divider"></div>
+    <div class="nav-label">Auth &amp; Rules</div>
+    <button class="nav-item" data-view="connection"><span>OAuth 2.0 &amp; Rules</span></button>
+  </aside>
+
+  <main class="main">
+    <div class="header-row">
+      <div>
+        <h1 id="view-title">All Tools</h1>
+        <div class="subtitle" id="view-subtitle">58 shared tools · 49 supported, 9 UNSUPPORTED on Xero</div>
+      </div>
+      <div class="controls" id="tool-controls">
+        <div class="view-toggle">
+          <button class="view-btn" data-mode="cards">Cards</button>
+          <button class="view-btn active" data-mode="table">Table</button>
+        </div>
+        <input class="search" id="search" type="search" placeholder="Search tools or descriptions..." />
+        <button class="pill active" data-access="All">All</button>
+        <button class="pill" data-access="Read">Read</button>
+        <button class="pill" data-access="Write">Write</button>
+        <button class="pill" data-access="Destructive">Destructive</button>
+        <button class="pill pill-unsup" id="pill-unsup" data-unsup="only">UNSUPPORTED (9)</button>
+      </div>
+    </div>
+
+    <div id="grid" class="grid"></div>
+    <div id="table-wrap" style="display:none;overflow-x:auto;"></div>
+    <div id="overview-view" style="display:none;"></div>
+    <div id="connection-view" style="display:none;">
+      <div class="panel">
+        <h2>Endpoints</h2>
+        <p class="muted">Proposed. Replace <code>&lt;host&gt;</code> with your deployment. Routes group tools by access; permissions are enforced per key.</p>
+        <table>
+          <thead><tr><th>Purpose</th><th>Method</th><th>Endpoint</th></tr></thead>
+          <tbody>
+            <tr><td>MCP Read (Streamable HTTP): enabled and authorised Read tools</td><td><span class="badge badge-Read">POST</span></td><td><code>https://&lt;host&gt;/mcp/read</code></td></tr>
+            <tr><td>MCP Write (Streamable HTTP): all Write tools</td><td><span class="badge badge-Write">POST</span></td><td><code>https://&lt;host&gt;/mcp/write</code></td></tr>
+            <tr><td>MCP Destructive (Admin Key): void/delete tools, off by default</td><td><span class="badge badge-Destructive">POST</span></td><td><code>https://&lt;host&gt;/mcp/destructive</code></td></tr>
+            <tr><td>Health Check</td><td><span class="badge badge-Alternative">GET</span></td><td><code>https://&lt;host&gt;/health</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="panel">
+        <h2>Headers &amp; OAuth 2.0 Authentication</h2>
+        <ul>
+          <li><code>Content-Type: application/json</code> <em>(required)</em></li>
+          <li><code>Accept: application/json, text/event-stream</code> <em>(required for Streamable HTTP)</em></li>
+          <li><code>Authorization: Bearer &lt;mcp_api_key&gt;</code> <em>(required — your MCP key)</em></li>
+          <li><code>x-company-id: &lt;company_id&gt;</code> <em>(required — selects the client company; validated server-side)</em></li>
+        </ul>
+        <div class="note">
+          <strong>MCP Server → Xero Accounting API (OAuth 2.0):</strong> Uses <code>Authorization: Bearer &lt;xero_access_token&gt;</code> and <code>Xero-tenant-id: &lt;xero_tenant_id&gt;</code> stored encrypted on the server per company — never sent by the client or model. The server manages OAuth 2.0 refresh tokens, concurrency-safe token rotation, and authorised scopes (<code>accounting.transactions</code>, <code>accounting.contacts</code>, <code>accounting.settings</code>, <code>accounting.reports.read</code>, <code>offline_access</code>).
+        </div>
+        <pre>curl -X POST https://&lt;host&gt;/mcp/read \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -H "x-company-id: &lt;company_id&gt;" \
+  -H "Authorization: Bearer &lt;mcp_api_key&gt;" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"contact_view_customer","arguments":{"code":"&lt;contact_id_or_code&gt;"}}}'</pre>
+      </div>
+
+      <div class="panel">
+        <h2>UNSUPPORTED Operations Contract</h2>
+        <div class="note note-warn">
+          <strong>Never substitute transactions:</strong> Xero's standard Accounting API has no native warehouse master, stock adjustments, stock transfers, manual-journal settlements, or LHDN e-Invoice status. The adapter <strong>must</strong> return an explicit <code>UNSUPPORTED</code> error rather than creating fake invoices, bills, or journals.
+        </div>
+        <pre>{
+  "error": {
+    "code": "UNSUPPORTED",
+    "provider": "xero",
+    "tool": "stock_create_document",
+    "message": "Xero standard Accounting API does not support native stock adjustments or warehouse transfers. No substitute transaction was created."
+  }
+}</pre>
+      </div>
+    </div>
+  </main>
+
+  <div class="modal-backdrop" id="modal">
+    <div class="modal">
+      <div class="modal-head">
+        <div>
+          <div class="tool-name" id="m-name"></div>
+          <div style="margin-top:6px;display:flex;gap:6px;">
+            <span class="badge" id="m-badge"></span>
+            <span class="badge" id="m-support"></span>
+          </div>
+        </div>
+        <button class="modal-close" id="m-close">✕</button>
+      </div>
+      <div class="field-val" id="m-what"></div>
+      <div class="field-label">Xero Accounting API</div>
+      <div class="field-val" id="m-api"></div>
+      <div class="field-label">Parameters</div>
+      <div class="field-val" id="m-params"></div>
+      <div class="field-label">Output / Notes</div>
+      <div class="field-val" id="m-output"></div>
+      <div class="field-label">JSON Body <button class="btn-copy" id="m-copy" style="margin-left:8px;">Copy JSON</button></div>
+      <pre id="m-json"></pre>
+    </div>
+  </div>
+
+<script>
+const SECTIONS = [
+  { id: "sec-setup", title: "Setup" },
+  { id: "sec-contact", title: "Contacts" },
+  { id: "sec-stock", title: "Products and Stock" },
+  { id: "sec-sales", title: "Sales" },
+  { id: "sec-purchase", title: "Purchasing" },
+  { id: "sec-payment", title: "Payments" },
+  { id: "sec-ledger", title: "Accounting" },
+  { id: "sec-report", title: "Reports" },
+  { id: "sec-einvoice", title: "e-Invoice" }
+];
+
+function callJson(name, args) {
+  return JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, null, 2);
+}
+
+function unsupJson(name, msg) {
+  return JSON.stringify({ error: { code: "UNSUPPORTED", provider: "xero", tool: name, message: msg } }, null, 2);
+}
+
+const TOOLS = [
+  // Setup (6)
+  { section: "sec-setup", name: "setup_view_company_profile", access: "Read", support: "Direct",
+    what: "Shows the organisation profile (name, legal name, tax/registration numbers, base currency, address).",
+    api: "<code>GET /Organisation</code>", params: "none",
+    output: "<code>company_name</code>, <code>legal_name</code>, <code>register_no</code>, <code>tax_register_no</code>, <code>home_currency</code>, <code>address</code>",
+    json: callJson("setup_view_company_profile", {}) },
+  { section: "sec-setup", name: "setup_find_lookup_data", access: "Read", support: "Limited",
+    what: "Lists reference data (area/department via TrackingCategories, payment_method via Bank Accounts/PaymentServices, doc_number_format via Organisation). Returns UNSUPPORTED for location (warehouses) and sales_agent.",
+    api: "<code>GET /TrackingCategories</code>, <code>GET /Accounts</code>, <code>GET /PaymentServices</code>, <code>GET /Organisation</code>",
+    params: "<code>type</code>* (area, department, location [UNSUPPORTED], payment_method, sales_agent [UNSUPPORTED], doc_number_format); <code>active_only</code> <span class=\"muted\">+ list params</span>",
+    output: "<code>data[]</code> (<code>code</code>, <code>name</code>), <code>total_count</code>. Returns <code>UNSUPPORTED</code> if <code>type</code> is <code>location</code> or <code>sales_agent</code>.",
+    json: callJson("setup_find_lookup_data", { type: "department", active_only: true }) },
+  { section: "sec-setup", name: "setup_find_accounts", access: "Read", support: "Direct",
+    what: "Searches the chart of accounts.",
+    api: "<code>GET /Accounts</code>",
+    params: "<code>search_text</code>; <code>active_only</code>; <code>account_types[]</code>; <code>special_account_types[]</code> <span class=\"muted\">+ list params</span>",
+    output: "<code>data[]</code> (<code>account_no</code>, <code>description</code>, <code>acc_type</code>, <code>special_acc_type</code>), <code>total_count</code>",
+    json: callJson("setup_find_accounts", { search_text: "sales", limit: 20 }) },
+  { section: "sec-setup", name: "setup_find_tax_entities", access: "Read", support: "Limited",
+    what: "Lists Xero tax rates (tax rates only; not equivalent to AutoCount e-invoice tax entities with TIN/BRN).",
+    api: "<code>GET /TaxRates</code>", params: "<span class=\"muted\">+ list params</span>",
+    output: "<code>data[]</code> (<code>tax_type</code>, <code>name</code>, <code>effective_rate</code>, <code>status</code>), <code>total_count</code>",
+    json: callJson("setup_find_tax_entities", { page: 1 }) },
+  { section: "sec-setup", name: "setup_view_tax_entity", access: "Read", support: "Limited",
+    what: "Gets one Xero tax rate by name or TaxType.",
+    api: "<code>GET /TaxRates</code>", params: "<code>tax_entity_id</code>*",
+    output: "<code>name</code>, <code>tax_type</code>, <code>effective_rate</code>, <code>tax_components[]</code>",
+    json: callJson("setup_view_tax_entity", { tax_entity_id: "OUTPUT" }) },
+  { section: "sec-setup", name: "setup_save_tax_entity", access: "Write", support: "Limited",
+    what: "Creates or edits a Xero tax rate (tax rates only; not an e-invoice tax entity).",
+    api: "<code>POST /TaxRates</code>, <code>PUT /TaxRates</code>",
+    params: "<code>action</code>* (create, edit); <code>tax_entity_id</code> (edit only) <span class=\"muted\">+ write params</span>",
+    output: "<code>status</code>, <code>tax_type</code>",
+    json: callJson("setup_save_tax_entity", { action: "create", name: "Standard GST", dry_run: true, operation_id: "op-0001" }) },
+
+  // Contacts (6)
+  { section: "sec-contact", name: "contact_find_customers", access: "Read", support: "Limited",
+    what: "Lists contacts with IsCustomer == true. Role derives from transactions; new contacts may not yet have this flag.",
+    api: "<code>GET /Contacts</code> (<code>where=IsCustomer==true</code>)",
+    params: "<code>active_only</code>; <code>search_text</code> <span class=\"muted\">+ list params</span>",
+    output: "<code>data[]</code> (<code>code</code>, <code>company_name</code>, <code>currency_code</code>, <code>is_active</code>), <code>total_count</code>",
+    json: callJson("contact_find_customers", { active_only: true, search_text: "abc", limit: 20 }) },
+  { section: "sec-contact", name: "contact_view_customer", access: "Read", support: "Alternative",
+    what: "Gets one contact by ContactNumber or ContactID (shared contact record may serve both roles).",
+    api: "<code>GET /Contacts/{ContactID}</code>", params: "<code>code</code>*",
+    output: "<code>code</code>, <code>company_name</code>, <code>credit_term</code>, <code>credit_limit</code>, <code>currency_code</code>, <code>address</code>",
+    json: callJson("contact_view_customer", { code: "C-001" }) },
+  { section: "sec-contact", name: "contact_save_customer", access: "Write", support: "Limited",
+    what: "Creates or edits a contact in Xero Contacts (read-modify-write for edits). Archive only; no hard delete.",
+    api: "<code>POST /Contacts</code>, <code>PUT /Contacts/{ContactID}</code>",
+    params: "<code>action</code>* (create, edit); <code>code</code> (edit only) <span class=\"muted\">+ write params</span>",
+    output: "<code>status</code>, <code>code</code>",
+    json: callJson("contact_save_customer", { action: "create", company_name: "ABC Trading", dry_run: true, operation_id: "op-0001" }) },
+  { section: "sec-contact", name: "contact_find_suppliers", access: "Read", support: "Limited",
+    what: "Lists contacts with IsSupplier == true. Role derives from transactions; new contacts may not yet have this flag.",
+    api: "<code>GET /Contacts</code> (<code>where=IsSupplier==true</code>)",
+    params: "<code>active_only</code>; <code>search_text</code> <span class=\"muted\">+ list params</span>",
+    output: "<code>data[]</code> (<code>code</code>, <code>company_name</code>, <code>currency_code</code>, <code>is_active</code>), <code>total_count</code>",
+    json: callJson("contact_find_suppliers", { active_only: true, limit: 20 }) },
+  { section: "sec-contact", name: "contact_view_supplier", access: "Read", support: "Alternative",
+    what: "Gets one contact by ContactNumber or ContactID (shared contact record).",
+    api: "<code>GET /Contacts/{ContactID}</code>", params: "<code>code</code>*",
+    output: "<code>code</code>, <code>company_name</code>, <code>credit_term</code>, <code>currency_code</code>, <code>address</code>",
+    json: callJson("contact_view_supplier", { code: "S-001" }) },
+  { section: "sec-contact", name: "contact_save_supplier", access: "Write", support: "Limited",
+    what: "Creates or edits a supplier contact in Xero Contacts (read-modify-write for edits). Archive only; no hard delete.",
+    api: "<code>POST /Contacts</code>, <code>PUT /Contacts/{ContactID}</code>",
+    params: "<code>action</code>* (create, edit); <code>code</code> (edit only) <span class=\"muted\">+ write params</span>",
+    output: "<code>status</code>, <code>code</code>",
+    json: callJson("contact_save_supplier", { action: "edit", code: "S-001", phone1: "03-12345678", dry_run: true, operation_id: "op-0001" }) },
+
+  // Products and Stock (9)
+  { section: "sec-stock", name: "stock_find_products", access: "Read", support: "Direct",
+    what: "Lists Xero items, optionally filtered by tracked inventory status or search text.",
+    api: "<code>GET /Items</code>",
+    params: "<code>product_types[]</code>; <code>statuses[]</code>; <code>search_text</code> <span class=\"muted\">+ list params</span>",
+    output: "<code>data[]</code> (<code>product_code</code>, <code>product_name</code>, <code>product_type</code>, <code>price</code>, <code>status</code>), <code>total_count</code>",
+    json: callJson("stock_find_products", { limit: 20 }) },
+  { section: "sec-stock", name: "stock_view_product", access: "Read", support: "Direct",
+    what: "Gets one Xero item by Code or ItemID (no native variants, multi-packs, or bundles).",
+    api: "<code>GET /Items/{ItemID}</code>", params: "<code>code</code>*",
+    output: "<code>product_code</code>, <code>product_name</code>, <code>unit</code>, <code>price</code>, <code>cost</code>, <code>is_tracked</code>",
+    json: callJson("stock_view_product", { code: "ITEM-001" }) },
+  { section: "sec-stock", name: "stock_save_product", access: "Write", support: "Direct",
+    what: "Creates or edits a Xero item (read-modify-write for edits).",
+    api: "<code>POST /Items</code>, <code>PUT /Items/{ItemID}</code>",
+    params: "<code>action</code>* (create, edit); <code>code</code> (edit only) <span class=\"muted\">+ write params</span>",
+    output: "<code>status</code>, <code>product_code</code>",
+    json: callJson("stock_save_product", { action: "create", product_code: "ITEM-001", product_name: "Widget", dry_run: true, operation_id: "op-0001" }) },
+  { section: "sec-stock", name: "stock_check_balance", access: "Read", support: "Limited",
+    what: "Gets QuantityOnHand for tracked Xero items. Company-wide only — no warehouse/location split (location filter returns UNSUPPORTED).",
+    api: "<code>GET /Items/{ItemID}</code>, <code>GET /Items</code>",
+    params: "<code>codes[]</code>* (max 50); <code>location</code> [UNSUPPORTED if provided]",
+    output: "<code>data[]</code> (<code>stock_code</code>, <code>qty</code>, <code>total_cost_pool</code>)",
+    json: callJson("stock_check_balance", { codes: ["ITEM-001", "ITEM-002"] }) },
+  { section: "sec-stock", name: "stock_find_documents", access: "Read", support: "UNSUPPORTED",
+    what: "UNSUPPORTED on Xero. Xero's standard Accounting API has no stock adjustment or stock transfer documents.",
+    api: "<code>—</code>", params: "<code>type</code>* (adjustment, transfer)",
+    output: "Returns <code>UNSUPPORTED</code> error.",
+    json: unsupJson("stock_find_documents", "Xero standard Accounting API has no stock adjustment or warehouse transfer documents.") },
+  { section: "sec-stock", name: "stock_view_document", access: "Read", support: "UNSUPPORTED",
+    what: "UNSUPPORTED on Xero. No native stock adjustment or warehouse transfer document.",
+    api: "<code>—</code>", params: "<code>type</code>*, <code>doc_no</code>*",
+    output: "Returns <code>UNSUPPORTED</code> error.",
+    json: unsupJson("stock_view_document", "Xero standard Accounting API has no stock adjustment or warehouse transfer documents.") },
+  { section: "sec-stock", name: "stock_create_document", access: "Write", support: "UNSUPPORTED",
+    what: "UNSUPPORTED on Xero. Never substitute sales/purchases or manual journals to emulate stock adjustments or transfers.",
+    api: "<code>—</code>", params: "<code>type</code>*, <code>header</code>*, <code>lines</code>* <span class=\"muted\">+ write params</span>",
+    output: "Returns <code>UNSUPPORTED</code> error.",
+    json: unsupJson("stock_create_document", "Xero standard Accounting API does not support native stock adjustments or warehouse transfers. No substitute transaction was created.") },
+  { section: "sec-stock", name: "stock_edit_document", access: "Write", support: "UNSUPPORTED",
+    what: "UNSUPPORTED on Xero. No native stock adjustment or warehouse transfer document.",
+    api: "<code>—</code>", params: "<code>type</code>*, <code>doc_no</code>* <span class=\"muted\">+ write params</span>",
+    output: "Returns <code>UNSUPPORTED</code> error.",
+    json: unsupJson("stock_edit_document", "Xero standard Accounting API has no stock adjustment or warehouse transfer documents.") },
+  { section: "sec-stock", name: "stock_cancel_document", access: "Destructive", support: "UNSUPPORTED",
+    what: "UNSUPPORTED on Xero. No native stock adjustment or warehouse transfer document.",
+    api: "<code>—</code>", params: "<code>type</code>*, <code>doc_no</code>*, <code>reason</code>* <span class=\"muted\">+ destructive params</span>",
+    output: "Returns <code>UNSUPPORTED</code> error.",
+    json: unsupJson("stock_cancel_document", "Xero standard Accounting API has no stock adjustment or warehouse transfer documents.") },
+
+  // Sales (7)
+  { section: "sec-sales", name: "sales_find_documents", access: "Read", support: "Direct",
+    what: "Searches quotes, sales invoices (ACCREC), or credit notes (ACCRECCREDIT).",
+    api: "<code>GET /Quotes</code>, <code>GET /Invoices</code>, <code>GET /CreditNotes</code>",
+    params: "<code>type</code>* (quotation, invoice, credit_note); <code>date</code>, <code>modified_date</code>; <code>doc_no</code>; <code>customer_code</code> <span class=\"muted\">+ list params</span>",
+    output: "<code>data[]</code> (<code>doc_no</code>, <code>doc_date</code>, <code>customer_code</code>, <code>final_total</code>, <code>outstanding_amount</code>, <code>document_status</code>), <code>total_count</code>",
+    json: callJson("sales_find_documents", { type: "invoice", limit: 20 }) },
+  { section: "sec-sales", name: "sales_view_document", access: "Read", support: "Direct",
+    what: "Gets one sales quote, invoice, or credit note with line items.",
+    api: "<code>GET /Quotes/{QuoteID}</code>, <code>GET /Invoices/{InvoiceID}</code>, <code>GET /CreditNotes/{CreditNoteID}</code>",
+    params: "<code>type</code>*, <code>doc_no</code>*",
+    output: "<code>header</code>, <code>lines[]</code>, <code>tax</code>, <code>total_ex_tax</code>, <code>final_total</code>",
+    json: callJson("sales_view_document", { type: "invoice", doc_no: "INV-0001" }) },
+  { section: "sec-sales", name: "sales_view_document_settlements", access: "Read", support: "Alternative",
+    what: "Reads payments and credit/prepayment/overpayment allocations from the invoice or credit note response.",
+    api: "<code>GET /Invoices/{InvoiceID}</code>, <code>GET /CreditNotes/{CreditNoteID}</code>",
+    params: "<code>type</code>* (invoice, credit_note), <code>doc_no</code>*",
+    output: "<code>settlements[]</code> (<code>doc_no</code>, <code>date</code>, <code>amount</code>, <code>source_type</code>)",
+    json: callJson("sales_view_document_settlements", { type: "invoice", doc_no: "INV-0001" }) },
+  { section: "sec-sales", name: "sales_create_document", access: "Write", support: "Direct",
+    what: "Creates a quote, sales invoice (ACCREC), or credit note (ACCRECCREDIT).",
+    api: "<code>POST /Quotes</code>, <code>POST /Invoices</code>, <code>POST /CreditNotes</code>",
+    params: "<code>type</code>*; <code>header</code>*; <code>lines</code>*; <code>auto_fill</code> <span class=\"muted\">+ write params</span>",
+    output: "<code>status</code>, <code>doc_no</code>",
+    json: callJson("sales_create_document", { type: "invoice", header: { customer_code: "C-001", doc_date: "2026-12-10" }, lines: [{ account_no: "200", description: "Consulting", qty: 1, unit_price: 1000 }], dry_run: true, operation_id: "op-0001" }) },
+  { section: "sec-sales", name: "sales_edit_document", access: "Write", support: "Direct",
+    what: "Edits a quote, invoice, or credit note by read-modify-write (POST by ID; restricted when PAID or locked).",
+    api: "<code>POST /Quotes/{QuoteID}</code>, <code>POST /Invoices/{InvoiceID}</code>, <code>POST /CreditNotes/{CreditNoteID}</code>",
+    params: "<code>type</code>*, <code>doc_no</code>*; <code>header_changes</code>; <code>lines</code> <span class=\"muted\">+ write params</span>",
+    output: "<code>status</code>, <code>header</code>, <code>lines[]</code>",
+    json: callJson("sales_edit_document", { type: "invoice", doc_no: "INV-0001", header_changes: { reference: "PO-99" }, dry_run: true, operation_id: "op-0001" }) },
+  { section: "sec-sales", name: "sales_set_quotation_status", access: "Write", support: "Direct",
+    what: "Updates a quote's status using Xero allowed transitions (DRAFT, SENT, ACCEPTED, DECLINED, INVOICED, DELETED).",
+    api: "<code>POST /Quotes/{QuoteID}</code>",
+    params: "<code>doc_no</code>*; <code>document_status</code>* <span class=\"muted\">+ write params</span>",
+    output: "<code>status</code>",
+    json: callJson("sales_set_quotation_status", { doc_no: "QU-0001", document_status: "DECLINED", dry_run: true, operation_id: "op-0001" }) },
+  { section: "sec-sales", name: "sales_cancel_document", access: "Destructive", support: "Limited",
+    what: "Voids or deletes a sales document (DELETED for quotes; VOIDED/DELETED for invoices and credit notes; paid docs require removing allocations first).",
+    api: "<code>POST /Quotes/{QuoteID}</code>, <code>POST /Invoices/{InvoiceID}</code>, <code>POST /CreditNotes/{CreditNoteID}</code>",
+    params: "<code>type</code>*, <code>doc_no</code>*, <code>reason</code>* <span class=\"muted\">+ destructive params</span>",
+    output: "<code>status</code>",
+    json: callJson("sales_cancel_document", { type: "invoice", doc_no: "INV-0001", reason: "Wrong customer", operation_id: "op-0001", confirmation_token: "<token>" }) },
+
+  // Purchasing (7)
+  { section: "sec-purchase", name: "purchase_find_documents", access: "Read", support: "Direct",
+    what: "Searches purchase orders, bills (ACCPAY), or supplier credit notes (ACCPAYCREDIT — financial credit only; limited for returns).",
+    api: "<code>GET /PurchaseOrders</code>, <code>GET /Invoices</code>, <code>GET /CreditNotes</code>",
+    params: "<code>type</code>* (order, invoice, return); <code>date</code>, <code>modified_date</code>; <code>doc_no</code>; <code>supplier_code</code> <span class=\"muted\">+ list params</span>",
+    output: "<code>data[]</code> (<code>doc_no</code>, <code>doc_date</code>, <code>supplier_code</code>, <code>final_total</code>, <code>document_status</code>), <code>total_count</code>",
+    json: callJson("purchase_find_documents", { type: "invoice", limit: 20 }) },
+  { section: "sec-purchase", name: "purchase_view_document", access: "Read", support: "Direct",
+    what: "Gets one purchase order, bill, or supplier credit note (financial credit only for returns).",
+    api: "<code>GET /PurchaseOrders/{PurchaseOrderID}</code>, <code>GET /Invoices/{InvoiceID}</code>, <code>GET /CreditNotes/{CreditNoteID}</code>",
+    params: "<code>type</code>*, <code>doc_no</code>*",
+    output: "<code>header</code>, <code>lines[]</code>, <code>tax</code>, <code>total_ex_tax</code>, <code>final_total</code>",
+    json: callJson("purchase_view_document", { type: "order", doc_no: "PO-0001" }) },
+  { section: "sec-purchase", name: "purchase_view_document_settlements", access: "Read", support: "Alternative",
+    what: "Reads payments and credit allocations attached to a bill or supplier credit note.",
+    api: "<code>GET /Invoices/{InvoiceID}</code>, <code>GET /CreditNotes/{CreditNoteID}</code>",
+    params: "<code>type</code>* (invoice, return), <code>doc_no</code>*",
+    output: "<code>settlements[]</code> (<code>doc_no</code>, <code>date</code>, <code>amount</code>, <code>source_type</code>)",
+    json: callJson("purchase_view_document_settlements", { type: "invoice", doc_no: "BILL-0001" }) },
+  { section: "sec-purchase", name: "purchase_create_document", access: "Write", support: "Direct",
+    what: "Creates a purchase order, bill (ACCPAY), or supplier credit note (ACCPAYCREDIT — financial credit only).",
+    api: "<code>POST /PurchaseOrders</code>, <code>POST /Invoices</code>, <code>POST /CreditNotes</code>",
+    params: "<code>type</code>*; <code>header</code>*; <code>lines</code>*; <code>auto_fill</code> <span class=\"muted\">+ write params</span>",
+    output: "<code>status</code>, <code>doc_no</code>",
+    json: callJson("purchase_create_document", { type: "invoice", header: { supplier_code: "S-001", doc_date: "2026-12-10" }, lines: [{ account_no: "400", description: "Supplies", qty: 10, unit_price: 5 }], dry_run: true, operation_id: "op-0001" }) },
+  { section: "sec-purchase", name: "purchase_edit_document", access: "Write", support: "Direct",
+    what: "Edits a purchase order, bill, or supplier credit note by read-modify-write.",
+    api: "<code>POST /PurchaseOrders/{PurchaseOrderID}</code>, <code>POST /Invoices/{InvoiceID}</code>, <code>POST /CreditNotes/{CreditNoteID}</code>",
+    params: "<code>type</code>*, <code>doc_no</code>*; <code>header_changes</code>; <code>lines</code> <span class=\"muted\">+ write params</span>",
+    output: "<code>status</code>, <code>header</code>, <code>lines[]</code>",
+    json: callJson("purchase_edit_document", { type: "order", doc_no: "PO-0001", header_changes: { reference: "Rush" }, dry_run: true, operation_id: "op-0001" }) },
+  { section: "sec-purchase", name: "purchase_set_order_status", access: "Write", support: "Direct",
+    what: "Updates a purchase order's status (DRAFT, SUBMITTED, AUTHORISED, BILLED, DELETED).",
+    api: "<code>POST /PurchaseOrders/{PurchaseOrderID}</code>",
+    params: "<code>doc_no</code>*; <code>document_status</code>* <span class=\"muted\">+ write params</span>",
+    output: "<code>status</code>",
+    json: callJson("purchase_set_order_status", { doc_no: "PO-0001", document_status: "AUTHORISED", dry_run: true, operation_id: "op-0001" }) },
+  { section: "sec-purchase", name: "purchase_cancel_document", access: "Destructive", support: "Limited",
+    what: "Voids or deletes a purchase document (DELETED for POs; VOIDED/DELETED for bills and supplier credit notes).",
+    api: "<code>POST /PurchaseOrders/{PurchaseOrderID}</code>, <code>POST /Invoices/{InvoiceID}</code>, <code>POST /CreditNotes/{CreditNoteID}</code>",
+    params: "<code>type</code>*, <code>doc_no</code>*, <code>reason</code>* <span class=\"muted\">+ destructive params</span>",
+    output: "<code>status</code>",
+    json: callJson("purchase_cancel_document", { type: "invoice", doc_no: "BILL-0001", reason: "Duplicate", operation_id: "op-0001", confirmation_token: "<token>" }) },
+
+  // Payments (6)
+  { section: "sec-payment", name: "payment_find_vouchers", access: "Read", support: "Workaround",
+    what: "Lists invoice Payments and standalone BankTransactions (SPEND/RECEIVE) normalised into one list.",
+    api: "<code>GET /Payments</code>, <code>GET /BankTransactions</code>",
+    params: "<code>kind</code> (payment, receipt); <code>date</code>, <code>modified_date</code>; <code>doc_no</code> <span class=\"muted\">+ list params</span>",
+    output: "<code>data[]</code> (<code>doc_no</code>, <code>doc_date</code>, <code>doc_type</code>, <code>deal_with</code>, <code>total</code>, <code>is_reconciled</code>), <code>total_count</code>",
+    json: callJson("payment_find_vouchers", { kind: "receipt", limit: 20 }) },
+  { section: "sec-payment", name: "payment_view_voucher", access: "Read", support: "Alternative",
+    what: "Gets one invoice Payment or standalone BankTransaction.",
+    api: "<code>GET /Payments/{PaymentID}</code>, <code>GET /BankTransactions/{BankTransactionID}</code>",
+    params: "<code>doc_no</code>*",
+    output: "<code>header</code>, <code>lines[]</code>, <code>payment_details[]</code>, <code>is_reconciled</code>",
+    json: callJson("payment_view_voucher", { doc_no: "PAY-0001" }) },
+  { section: "sec-payment", name: "payment_view_voucher_settlements", access: "Read", support: "Workaround",
+    what: "Shows which invoice(s) a Payment settled (standalone BankTransactions have no invoice settlements).",
+    api: "<code>GET /Payments/{PaymentID}</code>, <code>GET /BankTransactions/{BankTransactionID}</code>",
+    params: "<code>doc_no</code>*",
+    output: "<code>settlements[]</code> (<code>invoice_no</code>, <code>date</code>, <code>amount</code>)",
+    json: callJson("payment_view_voucher_settlements", { doc_no: "PAY-0001" }) },
+  { section: "sec-payment", name: "payment_create_voucher", access: "Write", support: "Alternative",
+    what: "Creates an invoice Payment (settlement) or a standalone BankTransaction (SPEND/RECEIVE).",
+    api: "<code>PUT /Payments</code>, <code>PUT /BankTransactions</code>",
+    params: "<code>kind</code>*; <code>header</code>*; <code>lines</code>*; <code>payment_details</code>* <span class=\"muted\">+ write params</span>",
+    output: "<code>status</code>, <code>doc_no</code>",
+    json: callJson("payment_create_voucher", { kind: "receipt", header: { doc_date: "2026-12-10" }, lines: [{ account_no: "INV-0001", amount: 1000 }], payment_details: [{ payment_method: "090", payment_amt: 1000 }], dry_run: true, operation_id: "op-0001" }) },
+  { section: "sec-payment", name: "payment_edit_voucher", access: "Write", support: "Workaround",
+    what: "Edits an unreconciled BankTransaction. Invoice Payments cannot be edited in Xero — requires delete/reverse and recreate.",
+    api: "<code>POST /BankTransactions/{BankTransactionID}</code>",
+    params: "<code>doc_no</code>*; <code>header_changes</code>; <code>lines</code> <span class=\"muted\">+ write params</span>",
+    output: "<code>status</code>, <code>header</code>, <code>lines[]</code>",
+    json: callJson("payment_edit_voucher", { doc_no: "BT-0001", header_changes: { reference: "Updated ref" }, dry_run: true, operation_id: "op-0001" }) },
+  { section: "sec-payment", name: "payment_cancel_voucher", access: "Destructive", support: "Limited",
+    what: "Deletes/voids an unreconciled Payment or BankTransaction (blocked if already bank-reconciled).",
+    api: "<code>POST /Payments/{PaymentID}</code>, <code>POST /BankTransactions/{BankTransactionID}</code>",
+    params: "<code>doc_no</code>*, <code>reason</code>* <span class=\"muted\">+ destructive params</span>",
+    output: "<code>status</code>",
+    json: callJson("payment_cancel_voucher", { doc_no: "PAY-0001", reason: "Cheque bounced", operation_id: "op-0001", confirmation_token: "<token>" }) },
+
+  // Accounting (11)
+  { section: "sec-ledger", name: "ledger_find_journal_entries", access: "Read", support: "Limited",
+    what: "Searches Xero ManualJournals (manual journals only; system journals are separate).",
+    api: "<code>GET /ManualJournals</code>",
+    params: "<code>date</code>, <code>modified_date</code>; <code>doc_no</code> <span class=\"muted\">+ list params</span>",
+    output: "<code>data[]</code> (<code>doc_no</code>, <code>doc_date</code>, <code>description</code>, <code>total_dr</code>, <code>total_cr</code>, <code>status</code>), <code>total_count</code>",
+    json: callJson("ledger_find_journal_entries", { limit: 20 }) },
+  { section: "sec-ledger", name: "ledger_view_journal_entry", access: "Read", support: "Limited",
+    what: "Gets one ManualJournal with journal lines.",
+    api: "<code>GET /ManualJournals/{ManualJournalID}</code>", params: "<code>doc_no</code>*",
+    output: "<code>header</code>, <code>lines[]</code> (<code>account_no</code>, <code>dr</code>, <code>cr</code>)",
+    json: callJson("ledger_view_journal_entry", { doc_no: "MJ-0001" }) },
+  { section: "sec-ledger", name: "ledger_view_journal_entry_settlements", access: "Read", support: "UNSUPPORTED",
+    what: "UNSUPPORTED on Xero. Xero manual journals have no native knock-off or settlement equivalent.",
+    api: "<code>—</code>", params: "<code>doc_no</code>*",
+    output: "Returns <code>UNSUPPORTED</code> error.",
+    json: unsupJson("ledger_view_journal_entry_settlements", "Xero ManualJournals have no native settlement or knock-off records.") },
+  { section: "sec-ledger", name: "ledger_create_journal_entry", access: "Write", support: "Limited",
+    what: "Creates a ManualJournal. Debits must equal credits; reserved system accounts (AR, AP, Bank) are restricted by Xero.",
+    api: "<code>POST /ManualJournals</code>",
+    params: "<code>header</code>*; <code>lines</code>* <span class=\"muted\">+ write params</span>",
+    output: "<code>status</code>, <code>doc_no</code>",
+    json: callJson("ledger_create_journal_entry", { header: { doc_date: "2026-12-10", narration: "Accrual" }, lines: [{ account_no: "400", dr: 500, cr: 0 }, { account_no: "820", dr: 0, cr: 500 }], dry_run: true, operation_id: "op-0001" }) },
+  { section: "sec-ledger", name: "ledger_edit_journal_entry", access: "Write", support: "Limited",
+    what: "Edits a ManualJournal by read-modify-write (restricted in locked periods or on reserved accounts).",
+    api: "<code>POST /ManualJournals/{ManualJournalID}</code>",
+    params: "<code>doc_no</code>*; <code>header_changes</code>; <code>lines</code> <span class=\"muted\">+ write params</span>",
+    output: "<code>status</code>, <code>header</code>, <code>lines[]</code>",
+    json: callJson("ledger_edit_journal_entry", { doc_no: "MJ-0001", header_changes: { narration: "Updated accrual" }, dry_run: true, operation_id: "op-0001" }) },
+  { section: "sec-ledger", name: "ledger_cancel_journal_entry", access: "Destructive", support: "Limited",
+    what: "Voids or deletes a ManualJournal (VOIDED or DELETED per Xero status transitions).",
+    api: "<code>POST /ManualJournals/{ManualJournalID}</code>",
+    params: "<code>doc_no</code>*, <code>reason</code>* <span class=\"muted\">+ destructive params</span>",
+    output: "<code>status</code>",
+    json: callJson("ledger_cancel_journal_entry", { doc_no: "MJ-0001", reason: "Entered in error", operation_id: "op-0001", confirmation_token: "<token>" }) },
+  { section: "sec-ledger", name: "ledger_find_outstanding_items", access: "Read", support: "Alternative",
+    what: "Lists unpaid invoices, unallocated credit notes, prepayments, and overpayments for one contact.",
+    api: "<code>GET /Invoices</code>, <code>GET /CreditNotes</code>, <code>GET /Prepayments</code>, <code>GET /Overpayments</code>",
+    params: "<code>account_no</code>*; <code>doc_date</code>*; <code>fields</code>, <code>limit</code>",
+    output: "<code>data[]</code> (<code>doc_no</code>, <code>doc_type</code>, <code>doc_date</code>, <code>currency_code</code>, <code>amount</code>, <code>outstanding</code>)",
+    json: callJson("ledger_find_outstanding_items", { account_no: "C-001", doc_date: "2026-12-15" }) },
+  { section: "sec-ledger", name: "ledger_find_settlements", access: "Read", support: "Workaround",
+    what: "Aggregates allocations across Payments, CreditNotes, Prepayments, and Overpayments into a unified settlement list.",
+    api: "<code>GET /Payments</code>, <code>GET /CreditNotes</code>, <code>GET /Prepayments</code>, <code>GET /Overpayments</code>",
+    params: "<code>date</code>, <code>modified_date</code>; <code>doc_no</code>; <code>account_no</code> <span class=\"muted\">+ list params</span>",
+    output: "<code>data[]</code> (<code>doc_no</code>, <code>doc_date</code>, <code>account_no</code>, <code>currency_code</code>, <code>amount</code>), <code>total_count</code>",
+    json: callJson("ledger_find_settlements", { limit: 20 }) },
+  { section: "sec-ledger", name: "ledger_view_settlement", access: "Read", support: "Workaround",
+    what: "Resolves parent transaction (Payment, CreditNote, Prepayment, Overpayment) and returns its allocations.",
+    api: "<code>GET /Payments/{ID}</code>, <code>GET /CreditNotes/{ID}/Allocations</code>, <code>GET /Prepayments/{ID}/Allocations</code>, <code>GET /Overpayments/{ID}/Allocations</code>",
+    params: "<code>doc_no</code>*",
+    output: "<code>header</code>, <code>lines[]</code> (<code>doc_no</code>, <code>doc_type</code>, <code>knock_off_amount</code>)",
+    json: callJson("ledger_view_settlement", { doc_no: "ALLOC-0001" }) },
+  { section: "sec-ledger", name: "ledger_create_settlement", access: "Write", support: "Workaround",
+    what: "Creates a Payment or Allocation against an invoice/bill from a credit note, prepayment, or overpayment.",
+    api: "<code>PUT /Payments</code>, <code>PUT /CreditNotes/{ID}/Allocations</code>, <code>PUT /Prepayments/{ID}/Allocations</code>, <code>PUT /Overpayments/{ID}/Allocations</code>",
+    params: "<code>header</code>*; <code>lines</code>* <span class=\"muted\">+ write params</span>",
+    output: "<code>status</code>, <code>doc_no</code>",
+    json: callJson("ledger_create_settlement", { header: { source_id: "CN-0001" }, lines: [{ invoice_id: "INV-0001", amount: 250 }], dry_run: true, operation_id: "op-0001" }) },
+  { section: "sec-ledger", name: "ledger_edit_settlement", access: "Write", support: "Workaround",
+    what: "Reverses/deletes the existing allocation and recreates it (Xero allocations are immutable in place).",
+    api: "<code>DELETE .../Allocations/{AllocationID}</code> + <code>PUT .../Allocations</code>",
+    params: "<code>doc_no</code>*; <code>header_changes</code>; <code>lines</code> <span class=\"muted\">+ write params</span>",
+    output: "<code>status</code>, <code>header</code>, <code>lines[]</code>",
+    json: callJson("ledger_edit_settlement", { doc_no: "ALLOC-0001", lines: [{ invoice_id: "INV-0001", amount: 200 }], dry_run: true, operation_id: "op-0001" }) },
+
+  // Reports (3)
+  { section: "sec-report", name: "report_sales_summary", access: "Read", support: "Alternative",
+    what: "Server-computed sales summary from Xero ACCREC invoices and ACCRECCREDIT credit notes.",
+    api: "<em>Server-computed</em> (<code>GET /Invoices</code>, <code>GET /CreditNotes</code>)",
+    params: "<code>date_from</code>*, <code>date_to</code>*; <code>group_by</code> (period, customer, product); <code>currency_code</code>",
+    output: "<code>totals</code> (<code>total_ex_tax</code>, <code>tax</code>, <code>final_total</code>), <code>rows[]</code>, <code>as_of</code>",
+    json: callJson("report_sales_summary", { date_from: "2026-12-01", date_to: "2026-12-31", group_by: "customer" }) },
+  { section: "sec-report", name: "report_purchase_summary", access: "Read", support: "Alternative",
+    what: "Server-computed purchase summary from Xero ACCPAY bills and ACCPAYCREDIT credit notes.",
+    api: "<em>Server-computed</em> (<code>GET /Invoices</code>, <code>GET /CreditNotes</code>)",
+    params: "<code>date_from</code>*, <code>date_to</code>*; <code>group_by</code> (period, supplier, product); <code>currency_code</code>",
+    output: "<code>totals</code> (<code>total_ex_tax</code>, <code>tax</code>, <code>final_total</code>), <code>rows[]</code>, <code>as_of</code>",
+    json: callJson("report_purchase_summary", { date_from: "2026-12-01", date_to: "2026-12-31", group_by: "supplier" }) },
+  { section: "sec-report", name: "report_ageing", access: "Read", support: "Direct",
+    what: "Native Xero Aged Receivables or Aged Payables report by contact.",
+    api: "<code>GET /Reports/AgedReceivablesByContact</code>, <code>GET /Reports/AgedPayablesByContact</code>",
+    params: "<code>party_type</code>* (customer, supplier); <code>as_of</code>*; <code>code</code>",
+    output: "<code>buckets[]</code> (<code>current</code>, <code>30d</code>, <code>60d</code>, <code>90d_plus</code>), <code>total_outstanding</code>, <code>as_of</code>",
+    json: callJson("report_ageing", { party_type: "customer", as_of: "2026-12-15" }) },
+
+  // e-Invoice (3)
+  { section: "sec-einvoice", name: "einvoice_view_status", access: "Read", support: "UNSUPPORTED",
+    what: "UNSUPPORTED on Xero. Xero's standard Accounting API has no LHDN e-Invoice status or UUID fields.",
+    api: "<code>—</code>", params: "<code>type</code>*, <code>doc_no</code>*",
+    output: "Returns <code>UNSUPPORTED</code> error.",
+    json: unsupJson("einvoice_view_status", "Xero standard Accounting API does not expose LHDN MyInvois status or UUID fields.") },
+  { section: "sec-einvoice", name: "einvoice_check_readiness", access: "Read", support: "UNSUPPORTED",
+    what: "UNSUPPORTED on Xero. No LHDN classificationCode or MyInvois fields in Xero standard Accounting API.",
+    api: "<code>—</code>", params: "<code>type</code>*, <code>doc_no</code>*",
+    output: "Returns <code>UNSUPPORTED</code> error.",
+    json: unsupJson("einvoice_check_readiness", "Xero standard Accounting API does not expose LHDN MyInvois readiness fields.") },
+  { section: "sec-einvoice", name: "einvoice_find_pending", access: "Read", support: "UNSUPPORTED",
+    what: "UNSUPPORTED on Xero. No LHDN e-Invoice submission tracking in Xero standard Accounting API.",
+    api: "<code>—</code>", params: "<code>type</code>* <span class=\"muted\">+ list params</span>",
+    output: "Returns <code>UNSUPPORTED</code> error.",
+    json: unsupJson("einvoice_find_pending", "Xero standard Accounting API does not track LHDN MyInvois submissions.") }
+];
+
+let state = { view: 'all', access: 'All', unsupOnly: false, query: '', mode: 'table' };
+const navEl = document.getElementById('nav-sections');
+
+function renderNav() {
+  const items = [{ id: 'all', title: 'All tools', count: TOOLS.length }]
+    .concat(SECTIONS.map(s => ({ id: s.id, title: s.title, count: TOOLS.filter(t => t.section === s.id).length })));
+  navEl.innerHTML = items.map(i =>
+    `<button class="nav-item ${state.view === i.id ? 'active' : ''}" data-view="${i.id}"><span>${i.title}</span><span class="nav-count">${i.count}</span></button>`
+  ).join('');
+  document.querySelectorAll('.nav-item').forEach(btn => {
+    btn.onclick = () => { state.view = btn.dataset.view; render(); };
+  });
+}
+
+function compactParams(s) {
+  return s.replace(/\(([^()]{35,})\)/g, '').replace(/\s{2,}/g, ' ').replace(/\s+([,;])/g, '$1');
+}
+
+function render() {
+  renderNav();
+  const isConn = state.view === 'connection';
+  const isOver = state.view === 'overview';
+  const isSpecial = isConn || isOver;
+  const isTable = !isSpecial && state.mode === 'table';
+  document.getElementById('grid').style.display = (!isSpecial && !isTable) ? 'grid' : 'none';
+  document.getElementById('table-wrap').style.display = (!isSpecial && isTable) ? 'block' : 'none';
+  document.getElementById('tool-controls').style.display = isSpecial ? 'none' : 'flex';
+  document.getElementById('connection-view').style.display = isConn ? 'block' : 'none';
+  document.getElementById('overview-view').style.display = isOver ? 'block' : 'none';
+
+  if (isConn) {
+    document.getElementById('view-title').textContent = 'OAuth 2.0 & Design Rules';
+    document.getElementById('view-subtitle').textContent = 'MCP HTTP routes, Xero OAuth 2.0 auth, and UNSUPPORTED error contract';
+    return;
+  }
+  if (isOver) {
+    document.getElementById('view-title').textContent = 'What This MCP Can Do';
+    document.getElementById('view-subtitle').textContent = '58 shared tools across 9 sections · 49 supported, 9 UNSUPPORTED on Xero';
+    document.getElementById('overview-view').innerHTML = SECTIONS.map(s => {
+      const ts = TOOLS.filter(t => t.section === s.id);
+      return `<div class="panel" style="margin-bottom:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <h2 style="margin:0;font-size:1.05rem;">${s.title} (${ts.length} tools)</h2>
+          <button class="btn-link" onclick="state.view='${s.id}';render();">View ${s.title} →</button>
+        </div>
+        <table style="width:100%;border-collapse:collapse;table-layout:fixed;">
+          <thead><tr><th style="width:46%;">Function</th><th style="width:30%;">Tool Name</th><th style="width:11%;">Access</th><th style="width:13%;">Xero Support</th></tr></thead>
+          <tbody>${ts.map(t => `<tr class="${t.support === 'UNSUPPORTED' ? 'row-unsup' : ''}"><td>${t.what.split('.')[0]}</td><td style="font-weight:600;color:#0f172a;">${t.name.replace(/_/g, '_<wbr>')}</td><td><span class="badge badge-${t.access}">${t.access}</span></td><td><span class="badge badge-${t.support}">${t.support}</span></td></tr>`).join('')}</tbody>
+        </table>
+      </div>`;
+    }).join('');
+    return;
+  }
+
+  const q = state.query.toLowerCase();
+  const list = TOOLS.filter(t =>
+    (state.view === 'all' || t.section === state.view) &&
+    (state.access === 'All' || t.access === state.access) &&
+    (!state.unsupOnly || t.support === 'UNSUPPORTED') &&
+    (!q || t.name.toLowerCase().includes(q) || t.what.toLowerCase().includes(q))
+  );
+  const secTitle = state.view === 'all' ? 'All Tools' : (SECTIONS.find(s => s.id === state.view)?.title || '');
+  document.getElementById('view-title').textContent = secTitle;
+  document.getElementById('view-subtitle').textContent = `${list.length} tools shown · click a tool to inspect Xero API mapping & JSON`;
+
+  document.getElementById('grid').innerHTML = list.map(t => `
+    <div class="card ${t.support === 'UNSUPPORTED' ? 'is-unsup' : ''}">
+      <div>
+        <div class="card-top">
+          <div class="tool-name">${t.name}</div>
+          <div class="badges">
+            <span class="badge badge-${t.access}">${t.access}</span>
+            <span class="badge badge-${t.support}">${t.support}</span>
+          </div>
+        </div>
+        <div class="card-desc" style="margin-top:10px;">${t.what}</div>
+      </div>
+      <div class="card-actions">
+        <button class="btn-link" onclick="openModal('${t.name}')">Learn more →</button>
+      </div>
+    </div>
+  `).join('');
+
+  document.getElementById('table-wrap').innerHTML = `<table class="spec-table">
+    <thead><tr><th>Tool Name</th><th>Access</th><th>Xero Support</th><th>What It Does</th><th>Xero API</th><th>Parameters</th><th>Output</th></tr></thead>
+    <tbody>${list.map(t => `<tr class="${t.support === 'UNSUPPORTED' ? 'row-unsup' : ''}">
+      <td style="font-weight:600;color:#0f172a;cursor:pointer;" onclick="openModal('${t.name}')">${t.name.replace(/_/g, '_<wbr>')}</td>
+      <td><span class="badge badge-${t.access}">${t.access}</span></td>
+      <td><span class="badge badge-${t.support}">${t.support}</span></td>
+      <td>${t.what}</td>
+      <td>${t.api}</td>
+      <td>${compactParams(t.params)}</td>
+      <td>${t.output}</td>
+    </tr>`).join('')}</tbody>
+  </table>`;
+}
+
+window.openModal = (name) => {
+  const t = TOOLS.find(x => x.name === name);
+  document.getElementById('m-name').textContent = t.name;
+  const b = document.getElementById('m-badge');
+  b.textContent = t.access; b.className = 'badge badge-' + t.access;
+  const s = document.getElementById('m-support');
+  s.textContent = t.support; s.className = 'badge badge-' + t.support;
+  document.getElementById('m-what').textContent = t.what;
+  document.getElementById('m-api').innerHTML = t.api;
+  document.getElementById('m-params').innerHTML = t.params;
+  document.getElementById('m-output').innerHTML = t.output;
+  document.getElementById('m-json').textContent = t.json;
+  document.getElementById('m-copy').onclick = () => copyJson(name, document.getElementById('m-copy'));
+  document.getElementById('modal').classList.add('open');
+};
+
+window.copyJson = (name, btn) => {
+  const t = TOOLS.find(x => x.name === name);
+  navigator.clipboard.writeText(t.json);
+  const old = btn.textContent; btn.textContent = 'Copied!';
+  setTimeout(() => btn.textContent = old, 1200);
+};
+
+document.querySelectorAll('.view-btn').forEach(b => {
+  b.onclick = () => {
+    document.querySelectorAll('.view-btn').forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+    state.mode = b.dataset.mode;
+    render();
+  };
+});
+
+document.getElementById('m-close').onclick = () => document.getElementById('modal').classList.remove('open');
+document.getElementById('modal').onclick = (e) => { if (e.target.id === 'modal') e.target.classList.remove('open'); };
+document.getElementById('search').oninput = (e) => { state.query = e.target.value; render(); };
+document.querySelectorAll('.pill[data-access]').forEach(p => {
+  p.onclick = () => {
+    document.querySelectorAll('.pill[data-access]').forEach(x => x.classList.remove('active'));
+    p.classList.add('active');
+    state.access = p.dataset.access;
+    render();
+  };
+});
+document.getElementById('pill-unsup').onclick = (e) => {
+  state.unsupOnly = !state.unsupOnly;
+  e.target.classList.toggle('active', state.unsupOnly);
+  render();
+};
+
+render();
+</script>
+</body>
+</html>

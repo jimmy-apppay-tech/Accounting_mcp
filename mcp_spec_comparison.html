@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SQL Accounting vs AutoCount — Simple Comparison</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --sidebar: #ffffff;
+      --card: #ffffff;
+      --card-hover: #f7fee7;
+      --border: #e2e8f0;
+      --text: #1e293b;
+      --muted: #64748b;
+      --accent: #65a30d;
+      --accent-bg: #ecfccb;
+      --read-bg: #ecfccb;
+      --read-fg: #3f6212;
+      --write-bg: #fef3c7;
+      --write-fg: #92400e;
+      --danger-bg: #fee2e2;
+      --danger-fg: #991b1b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      min-height: 100vh;
+      line-height: 1.55;
+    }
+    .sidebar {
+      width: 210px;
+      background: var(--sidebar);
+      border-right: 1px solid var(--border);
+      padding: 18px 12px;
+      flex-shrink: 0;
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+    }
+    .brand {
+      font-size: 1rem;
+      font-weight: 700;
+      padding: 0 10px 16px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 16px;
+      color: #0f172a;
+    }
+    .brand small {
+      display: block;
+      font-weight: 400;
+      font-size: 0.75rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .nav-label {
+      font-size: 0.7rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      padding: 0 10px 8px;
+      text-transform: uppercase;
+    }
+    .nav-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      width: 100%;
+      background: none;
+      border: none;
+      color: var(--muted);
+      padding: 9px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.88rem;
+      text-align: left;
+      margin-bottom: 2px;
+      text-decoration: none;
+      transition: 0.15s;
+    }
+    .nav-item:hover { background: var(--card-hover); color: var(--text); }
+    .nav-item.active { background: var(--accent-bg); color: #0f172a; font-weight: 600; }
+    .nav-divider { height: 1px; background: var(--border); margin: 14px 10px; }
+
+    .main { flex: 1; min-width: 0; padding: 24px 28px 48px; }
+    .header-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+    }
+    h1 { margin: 0; font-size: 1.6rem; color: #0f172a; }
+    .subtitle { color: var(--muted); font-size: 0.92rem; margin-top: 4px; }
+    .controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .search {
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-size: 0.88rem;
+      width: 240px;
+      outline: none;
+    }
+    .search:focus { border-color: var(--accent); }
+    .pill {
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      cursor: pointer;
+      font-weight: 500;
+    }
+    .pill.active { background: var(--accent-bg); border-color: var(--accent); color: #0f172a; font-weight: 600; }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+      transition: 0.15s;
+    }
+    .card:hover { background: var(--card-hover); border-color: #bef264; }
+    .card h3 {
+      margin: 0 0 10px;
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .stat-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      padding: 6px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 0.9rem;
+    }
+    .stat-row:last-child { border-bottom: none; }
+    .stat-label { color: var(--muted); }
+
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 22px;
+      margin-bottom: 20px;
+    }
+    .panel h2 { margin: 0 0 12px; font-size: 1.15rem; color: #0f172a; }
+    .spec-table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .spec-table th, .spec-table td {
+      text-align: left;
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+      font-size: 0.88rem;
+    }
+    .spec-table th {
+      background: #f7fee7;
+      color: #365314;
+      font-weight: 600;
+    }
+    .spec-table tr:last-child td { border-bottom: none; }
+    .spec-table tr:hover td { background: #fcfdf9; }
+
+    .badge {
+      display: inline-block;
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .badge-Read { background: var(--read-bg); color: var(--read-fg); }
+    .badge-Write { background: var(--write-bg); color: var(--write-fg); }
+    .badge-Destructive { background: var(--danger-bg); color: var(--danger-fg); }
+    .badge-Neutral { background: #f1f5f9; color: var(--muted); }
+    .tick-yes { color: var(--read-fg); font-weight: 700; font-size: 1.05rem; }
+    .tick-no { color: var(--danger-fg); font-weight: 700; font-size: 1.05rem; }
+    .tick-col { text-align: center !important; width: 13%; }
+
+    ul { margin: 0; padding-left: 1.15rem; }
+    li { margin-bottom: 4px; }
+    li:last-child { margin-bottom: 0; }
+
+    @media (max-width: 800px) {
+      body { flex-direction: column; }
+      .sidebar { width: 100%; height: auto; position: static; }
+      .main { padding: 20px; }
+    }
+  </style>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">Simple Comparison<small>SQL vs AutoCount V5</small></div>
+    <div class="nav-label">Sections</div>
+    <a class="nav-item active" href="#summary"><span>At a Glance</span></a>
+    <a class="nav-item" href="#tick-matrix"><span>Feature Checklist</span></a>
+    <a class="nav-item" href="#modules"><span>Why 70 vs 58 Tools</span></a>
+    <div class="nav-divider"></div>
+    <div class="nav-label">Total Tools</div>
+    <div class="nav-item" style="cursor:default;"><span>SQL Accounting</span><span class="badge badge-Read">70</span></div>
+    <div class="nav-item" style="cursor:default;"><span>AutoCount V5</span><span class="badge badge-Write">58</span></div>
+  </aside>
+
+  <main class="main">
+    <div class="header-row" id="summary">
+      <div>
+        <h1>SQL Accounting vs AutoCount (V5)</h1>
+        <div class="subtitle">A straightforward, plain-English comparison of what each MCP can do</div>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h3>Tool Counts</h3>
+        <div class="stat-row"><span class="stat-label">Total Tools</span><span><strong>70</strong> (SQL) vs <strong>58</strong> (AutoCount)</span></div>
+        <div class="stat-row"><span class="stat-label">View / Search (Read)</span><span><span class="badge badge-Read">41</span> vs <span class="badge badge-Read">35</span></span></div>
+        <div class="stat-row"><span class="stat-label">Create / Edit (Write)</span><span><span class="badge badge-Write">21</span> vs <span class="badge badge-Write">18</span></span></div>
+        <div class="stat-row"><span class="stat-label">Void / Cancel</span><span><span class="badge badge-Destructive">8</span> vs <span class="badge badge-Destructive">5</span></span></div>
+      </div>
+      <div class="card">
+        <h3>Where It Runs</h3>
+        <div class="stat-row"><span class="stat-label">SQL Accounting</span><span>On-premise Windows PC</span></div>
+        <div class="stat-row"><span class="stat-label">AutoCount V5</span><span>AutoCount Cloud</span></div>
+        <div class="stat-row"><span class="stat-label">SQL API Size</span><span>631 operations</span></div>
+        <div class="stat-row"><span class="stat-label">AutoCount API Size</span><span>115 operations</span></div>
+      </div>
+      <div class="card">
+        <h3>Same Safety Rules</h3>
+        <ul>
+          <li><strong>No permanent delete:</strong> Records can only be voided/cancelled, never deleted.</li>
+          <li><strong>Human submits e-Invoice:</strong> AI can check if an invoice is ready, but a human must click submit.</li>
+          <li><strong>Same access levels:</strong> Read, Write, and Void are separated for safety.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="panel" id="tick-matrix">
+      <h2>1. Feature Checklist (Tick Comparison)</h2>
+      <div style="overflow-x:auto;">
+        <table class="spec-table">
+          <thead>
+            <tr>
+              <th style="width: 34%;">What You Can Do</th>
+              <th class="tick-col">SQL</th>
+              <th class="tick-col">AutoCount</th>
+              <th style="width: 40%;">Simple Explanation</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Manage Customers &amp; Suppliers</td>
+              <td class="tick-col"><span class="tick-yes">✓</span></td>
+              <td class="tick-col"><span class="tick-yes">✓</span></td>
+              <td>Both can search, view, create, and edit customers &amp; suppliers.</td>
+            </tr>
+            <tr>
+              <td>Create &amp; Edit Sales / Purchase Docs</td>
+              <td class="tick-col"><span class="tick-yes">✓</span></td>
+              <td class="tick-col"><span class="tick-yes">✓</span></td>
+              <td>SQL covers more document types (e.g., Delivery Orders, Cash Sales); AutoCount covers core ones (Quotation, Invoice, Credit Note, PO).</td>
+            </tr>
+            <tr>
+              <td>Check e-Invoice Status &amp; Readiness</td>
+              <td class="tick-col"><span class="tick-yes">✓</span></td>
+              <td class="tick-col"><span class="tick-yes">✓</span></td>
+              <td>Both check LHDN status and list pending invoices. Neither lets AI submit directly.</td>
+            </tr>
+            <tr>
+              <td>Record Payments &amp; Settle Invoices</td>
+              <td class="tick-col"><span class="tick-yes">✓</span></td>
+              <td class="tick-col"><span class="tick-yes">✓</span></td>
+              <td>Both can create payment/receipt vouchers and knock off invoices.</td>
+            </tr>
+            <tr>
+              <td>Create &amp; Edit Journal Entries</td>
+              <td class="tick-col"><span class="tick-yes">✓</span></td>
+              <td class="tick-col"><span class="tick-yes">✓</span></td>
+              <td>Both check that debits equal credits before saving.</td>
+            </tr>
+            <tr>
+              <td>Full Financial Reports (P&amp;L, Balance Sheet, Trial Balance)</td>
+              <td class="tick-col"><span class="tick-yes">✓</span></td>
+              <td class="tick-col"><span class="tick-no">✗</span></td>
+              <td>SQL runs native financial reports. AutoCount V5 only has 3 basic summary reports (Sales, Purchase, Ageing).</td>
+            </tr>
+            <tr>
+              <td>Stock Reports &amp; Export PDF</td>
+              <td class="tick-col"><span class="tick-yes">✓</span></td>
+              <td class="tick-col"><span class="tick-no">✗</span></td>
+              <td>SQL can run stock reports and generate PDF download links for any document or report.</td>
+            </tr>
+            <tr>
+              <td>Bank Reconciliation</td>
+              <td class="tick-col"><span class="tick-yes">✓</span></td>
+              <td class="tick-col"><span class="tick-no">✗</span></td>
+              <td>SQL can view bank reconciliation records.</td>
+            </tr>
+            <tr>
+              <td>Job Orders &amp; Fixed Assets</td>
+              <td class="tick-col"><span class="tick-yes">✓</span></td>
+              <td class="tick-col"><span class="tick-no">✗</span></td>
+              <td>SQL includes optional tools for Job Orders and Fixed Assets (8 tools).</td>
+            </tr>
+            <tr>
+              <td>Member Sales Points</td>
+              <td class="tick-col"><span class="tick-yes">✓</span></td>
+              <td class="tick-col"><span class="tick-no">✗</span></td>
+              <td>SQL includes optional tools for customer membership points.</td>
+            </tr>
+            <tr>
+              <td>Update Quotation / PO Status</td>
+              <td class="tick-col"><span class="tick-no">✗</span></td>
+              <td class="tick-col"><span class="tick-yes">✓</span></td>
+              <td>AutoCount has dedicated tools to mark a Quotation as lost or update a Purchase Order status.</td>
+            </tr>
+            <tr>
+              <td>Manage e-Invoice Tax Entities</td>
+              <td class="tick-col"><span class="tick-no">✗</span></td>
+              <td class="tick-col"><span class="tick-yes">✓</span></td>
+              <td>AutoCount has dedicated tools to view and edit tax entity records.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="panel" id="modules">
+      <div class="header-row" style="margin-bottom: 14px;">
+        <h2 style="margin:0;">2. Why SQL Has 70 Tools vs AutoCount's 58</h2>
+        <div class="controls">
+          <input class="search" type="search" id="searchInput" placeholder="Search a module..." />
+          <button class="pill active" data-filter="all">All</button>
+          <button class="pill" data-filter="diff">Different Only</button>
+        </div>
+      </div>
+
+      <div style="overflow-x:auto;">
+        <table class="spec-table" id="sectionTable">
+          <thead>
+            <tr>
+              <th style="width: 20%;">Module</th>
+              <th style="width: 14%;">Tools</th>
+              <th style="width: 66%;">Plain-English Reason for the Difference</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr data-status="diff">
+              <td><strong>Jobs &amp; Fixed Assets</strong><br><span class="badge badge-Read">SQL Only</span></td>
+              <td><strong>8</strong> vs <strong>0</strong></td>
+              <td>SQL includes 4 tools for Job Orders and 4 tools for Fixed Assets (optional add-on packs). AutoCount V5 does not have these.</td>
+            </tr>
+            <tr data-status="diff">
+              <td><strong>Reports</strong><br><span class="badge badge-Write">Differs</span></td>
+              <td><strong>6</strong> vs <strong>3</strong></td>
+              <td>SQL has full native reports (P&amp;L, Balance Sheet, Stock, plus PDF export). AutoCount V5 only has 3 basic summaries (Sales, Purchase, Ageing).</td>
+            </tr>
+            <tr data-status="diff">
+              <td><strong>Payments</strong><br><span class="badge badge-Write">Differs</span></td>
+              <td><strong>10</strong> vs <strong>6</strong></td>
+              <td>SQL puts customer/supplier payment &amp; knock-off tools here (+5 tools). AutoCount puts knock-off tools under Accounting instead.</td>
+            </tr>
+            <tr data-status="diff">
+              <td><strong>Accounting</strong><br><span class="badge badge-Write">Differs</span></td>
+              <td><strong>6</strong> vs <strong>11</strong></td>
+              <td>AutoCount has more tools here because it includes 5 invoice knock-off/settlement tools. SQL has bank reconciliation instead.</td>
+            </tr>
+            <tr data-status="diff">
+              <td><strong>Products &amp; Stock</strong><br><span class="badge badge-Write">Differs</span></td>
+              <td><strong>11</strong> vs <strong>9</strong></td>
+              <td>SQL adds 2 tools for stock categories/batches/price tags and supports 6 stock document types (AutoCount supports 2).</td>
+            </tr>
+            <tr data-status="diff">
+              <td><strong>Setup</strong><br><span class="badge badge-Write">Differs</span></td>
+              <td><strong>8</strong> vs <strong>6</strong></td>
+              <td>SQL lets you edit lookup items, save GL accounts, and view attachment info. AutoCount focuses on e-Invoice tax entities instead.</td>
+            </tr>
+            <tr data-status="diff">
+              <td><strong>Purchasing</strong><br><span class="badge badge-Write">Differs</span></td>
+              <td><strong>5</strong> vs <strong>7</strong></td>
+              <td>AutoCount adds 2 extra tools to check purchase settlements and update Purchase Order status.</td>
+            </tr>
+            <tr data-status="same">
+              <td><strong>Sales</strong><br><span class="badge badge-Neutral">Same 7</span></td>
+              <td><strong>7</strong> vs <strong>7</strong></td>
+              <td>Same total count, slight difference: SQL includes member points; AutoCount includes quotation status &amp; invoice settlements.</td>
+            </tr>
+            <tr data-status="same">
+              <td><strong>Contacts</strong><br><span class="badge badge-Neutral">Same 6</span></td>
+              <td><strong>6</strong> vs <strong>6</strong></td>
+              <td>Identical: list, view, and save customers and suppliers.</td>
+            </tr>
+            <tr data-status="same">
+              <td><strong>e-Invoice</strong><br><span class="badge badge-Neutral">Same 3</span></td>
+              <td><strong>3</strong> vs <strong>3</strong></td>
+              <td>Identical: check status, check readiness, and list pending invoices.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const searchInput = document.getElementById('searchInput');
+    const filterBtns = document.querySelectorAll('.pill');
+    const rows = document.querySelectorAll('#sectionTable tbody tr');
+    let currentFilter = 'all';
+
+    function applyFilters() {
+      const q = searchInput.value.trim().toLowerCase();
+      rows.forEach(row => {
+        const status = row.getAttribute('data-status');
+        const matchesFilter = currentFilter === 'all' || status === currentFilter;
+        const matchesSearch = !q || row.textContent.toLowerCase().includes(q);
+        row.style.display = (matchesFilter && matchesSearch) ? '' : 'none';
+      });
+    }
+
+    searchInput.addEventListener('input', applyFilters);
+    filterBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        filterBtns.forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentFilter = btn.getAttribute('data-filter');
+        applyFilters();
+      });
+    });
+  </script>
+</body>
+</html>
