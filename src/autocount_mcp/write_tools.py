@@ -103,7 +103,7 @@ def create_write_mcp_server(
         dry_run: bool = True,
         confirmation_token: str | None = None,
     ) -> dict[str, Any]:
-        """Create or edit a customer (AutoCount debtor)."""
+        """Create or edit a customer (AutoCount debtor). Required payload keys: companyName, creditTerm, currencyCode. Optional: accNo, isActive, address, phone1, emailAddress."""
         return await _execute_guarded_write(
             guard,
             operation_id=operation_id,
@@ -123,7 +123,7 @@ def create_write_mcp_server(
         dry_run: bool = True,
         confirmation_token: str | None = None,
     ) -> dict[str, Any]:
-        """Create or edit a supplier (AutoCount creditor)."""
+        """Create or edit a supplier (AutoCount creditor). Required payload keys: companyName, creditTerm, currencyCode. Optional: accNo, isActive, address, phone1, emailAddress."""
         return await _execute_guarded_write(
             guard,
             operation_id=operation_id,
@@ -143,7 +143,7 @@ def create_write_mcp_server(
         dry_run: bool = True,
         confirmation_token: str | None = None,
     ) -> dict[str, Any]:
-        """Create or edit a product."""
+        """Create or edit a product. Required payload key: product (dict with itemCode, description, etc.)."""
         return await _execute_guarded_write(
             guard,
             operation_id=operation_id,

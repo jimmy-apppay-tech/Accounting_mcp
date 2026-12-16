@@ -11,11 +11,12 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 
 from .adapters.autocount_cloud import AutoCountCloudAdapter
 from .adapters.base import AccountingAdapter
 from .config import Settings
+from .pdf_invoice import render_invoice_pdf
 from .safety import WriteGuard
 from .write_tools import create_write_mcp_server
 
@@ -35,7 +36,7 @@ class MCPAuthMiddleware:
         path = scope.get("path", "")
         # /messages/ requires a 128-bit session_id issued by authenticated /sse;
         # older n8n SSE clients omit auth headers on follow-up POST /messages/ calls.
-        if not path.startswith(("/mcp", "/sse", "/write/sse")):
+        if not path.startswith(("/mcp", "/sse", "/write/sse", "/invoice/pdf")):
             await self.app(scope, receive, send)
             return
 
@@ -114,7 +115,36 @@ def create_mcp_server(adapter: AccountingAdapter) -> MCPServer:
 
     @mcp.custom_route("/health", methods=["GET"])
     async def health(_request: Request) -> JSONResponse:
-        return JSONResponse({"status": "ok", "phase": 1, "tools": 15})
+        return JSONResponse(
+            {"status": "ok", "phase": 2, "read_tools": 35, "write_tools": 18}
+        )
+
+    @mcp.custom_route("/invoice/pdf", methods=["GET"])
+    async def invoice_pdf(request: Request) -> Response:
+        doc_no = request.query_params.get("doc_no", "").strip()
+        doc_type = request.query_params.get("type", "invoice").strip()
+        if not doc_no:
+            return JSONResponse(
+                {"error": "Missing required query parameter: doc_no"}, status_code=400
+            )
+        if doc_type not in ("quotation", "invoice", "credit_note"):
+            return JSONResponse(
+                {"error": "type must be quotation, invoice, or credit_note"},
+                status_code=400,
+            )
+        company = await adapter.view_company_profile()
+        doc = await adapter.view_sales_document(doc_type, doc_no)
+        title_map = {
+            "quotation": "QUOTATION",
+            "invoice": "INVOICE",
+            "credit_note": "CREDIT NOTE",
+        }
+        pdf_bytes = render_invoice_pdf(company, doc, title=title_map[doc_type])
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{doc_no}.pdf"'},
+        )
 
     @mcp.tool()
     async def setup_view_company_profile() -> dict[str, Any]:
@@ -324,6 +354,222 @@ def create_mcp_server(adapter: AccountingAdapter) -> MCPServer:
             account_no,
             doc_date,
             limit=limit,
+            fields=fields,
+        )
+
+    # --- Remaining 20 Read tools ---
+
+    @mcp.tool()
+    async def setup_find_tax_entities(
+        page: int = 1,
+        limit: int = 20,
+        fields: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """List e-Invoice tax entities."""
+        return await adapter.find_tax_entities(page=page, limit=limit, fields=fields)
+
+    @mcp.tool()
+    async def setup_view_tax_entity(tax_entity_id: int) -> dict[str, Any]:
+        """Get one e-Invoice tax entity by ID."""
+        return await adapter.view_tax_entity(tax_entity_id)
+
+    @mcp.tool()
+    async def stock_find_documents(
+        type: Literal["adjustment", "transfer"],
+        page: int = 1,
+        limit: int = 20,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        doc_no: str | None = None,
+        from_location: str | None = None,
+        to_location: str | None = None,
+        fields: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """List stock adjustments or stock transfers."""
+        return await adapter.find_stock_documents(
+            type,
+            page=page,
+            limit=limit,
+            date_from=date_from,
+            date_to=date_to,
+            doc_no=doc_no,
+            from_location=from_location,
+            to_location=to_location,
+            fields=fields,
+        )
+
+    @mcp.tool()
+    async def stock_view_document(
+        type: Literal["adjustment", "transfer"], doc_no: str
+    ) -> dict[str, Any]:
+        """Get one stock adjustment or transfer with lines."""
+        return await adapter.view_stock_document(type, doc_no)
+
+    @mcp.tool()
+    async def sales_view_document_settlements(
+        type: Literal["invoice", "credit_note"], doc_no: str
+    ) -> dict[str, Any]:
+        """Show what was settled against a sales invoice or credit note."""
+        return await adapter.view_sales_document_settlements(type, doc_no)
+
+    @mcp.tool()
+    async def purchase_view_document_settlements(
+        type: Literal["invoice", "return"], doc_no: str
+    ) -> dict[str, Any]:
+        """Show what was settled against a purchase invoice or return."""
+        return await adapter.view_purchase_document_settlements(type, doc_no)
+
+    @mcp.tool()
+    async def payment_find_vouchers(
+        kind: Literal["payment", "receipt"] | None = None,
+        page: int = 1,
+        limit: int = 20,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        doc_no: str | None = None,
+        fields: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """List payment (PV) or receipt (OR) vouchers."""
+        return await adapter.find_payment_vouchers(
+            kind=kind,
+            page=page,
+            limit=limit,
+            date_from=date_from,
+            date_to=date_to,
+            doc_no=doc_no,
+            fields=fields,
+        )
+
+    @mcp.tool()
+    async def payment_view_voucher(doc_no: str) -> dict[str, Any]:
+        """Get one payment or receipt voucher with GL and payment lines."""
+        return await adapter.view_payment_voucher(doc_no)
+
+    @mcp.tool()
+    async def payment_view_voucher_settlements(doc_no: str) -> dict[str, Any]:
+        """Show which documents a payment/receipt voucher settled."""
+        return await adapter.view_payment_voucher_settlements(doc_no)
+
+    @mcp.tool()
+    async def ledger_find_journal_entries(
+        page: int = 1,
+        limit: int = 20,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        doc_no: str | None = None,
+        fields: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Search journal entries."""
+        return await adapter.find_journal_entries(
+            page=page,
+            limit=limit,
+            date_from=date_from,
+            date_to=date_to,
+            doc_no=doc_no,
+            fields=fields,
+        )
+
+    @mcp.tool()
+    async def ledger_view_journal_entry(doc_no: str) -> dict[str, Any]:
+        """Get one journal entry with lines."""
+        return await adapter.view_journal_entry(doc_no)
+
+    @mcp.tool()
+    async def ledger_view_journal_entry_settlements(doc_no: str) -> dict[str, Any]:
+        """Get knock-off details for a journal entry."""
+        return await adapter.view_journal_entry_settlements(doc_no)
+
+    @mcp.tool()
+    async def ledger_find_settlements(
+        page: int = 1,
+        limit: int = 20,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        doc_no: str | None = None,
+        account_no: str | None = None,
+        fields: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """List knock-off (settlement) entries."""
+        return await adapter.find_settlements(
+            page=page,
+            limit=limit,
+            date_from=date_from,
+            date_to=date_to,
+            doc_no=doc_no,
+            account_no=account_no,
+            fields=fields,
+        )
+
+    @mcp.tool()
+    async def ledger_view_settlement(doc_no: str) -> dict[str, Any]:
+        """Get one knock-off settlement entry."""
+        return await adapter.view_settlement(doc_no)
+
+    @mcp.tool()
+    async def report_sales_summary(
+        date_from: str,
+        date_to: str,
+        group_by: Literal["period", "customer"] = "customer",
+        currency_code: str | None = None,
+    ) -> dict[str, Any]:
+        """Server-computed sales summary (invoices minus credit notes)."""
+        return await adapter.report_sales_summary(
+            date_from, date_to, group_by=group_by, currency_code=currency_code
+        )
+
+    @mcp.tool()
+    async def report_purchase_summary(
+        date_from: str,
+        date_to: str,
+        group_by: Literal["period", "supplier"] = "supplier",
+        currency_code: str | None = None,
+    ) -> dict[str, Any]:
+        """Server-computed purchase summary (purchase invoices minus returns)."""
+        return await adapter.report_purchase_summary(
+            date_from, date_to, group_by=group_by, currency_code=currency_code
+        )
+
+    @mcp.tool()
+    async def report_ageing(
+        party_type: Literal["customer", "supplier"],
+        as_of: str,
+        code: str | None = None,
+    ) -> dict[str, Any]:
+        """Server-computed receivable or payable ageing by overdue buckets."""
+        return await adapter.report_ageing(party_type, as_of, code=code)
+
+    @mcp.tool()
+    async def einvoice_view_status(
+        type: Literal["invoice", "credit_note"], doc_no: str
+    ) -> dict[str, Any]:
+        """Check LHDN e-Invoice submission status, UUID, and errors."""
+        return await adapter.einvoice_view_status(type, doc_no)
+
+    @mcp.tool()
+    async def einvoice_check_readiness(
+        type: Literal["invoice", "credit_note"], doc_no: str
+    ) -> dict[str, Any]:
+        """Read-only check listing issues to fix before a human submits an e-Invoice."""
+        return await adapter.einvoice_check_readiness(type, doc_no)
+
+    @mcp.tool()
+    async def einvoice_find_pending(
+        type: Literal["invoice", "credit_note"],
+        page: int = 1,
+        limit: int = 20,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        customer_code: str | None = None,
+        fields: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """List invoices or credit notes not yet submitted to LHDN, oldest first."""
+        return await adapter.einvoice_find_pending(
+            type,
+            page=page,
+            limit=limit,
+            date_from=date_from,
+            date_to=date_to,
+            customer_code=customer_code,
             fields=fields,
         )
 

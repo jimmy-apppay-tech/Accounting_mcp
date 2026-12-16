@@ -149,6 +149,167 @@ class AccountingAdapter(ABC):
     ) -> dict[str, Any]:
         """List open items for a customer or supplier account."""
 
+    # --- Remaining 20 Read methods ---
+
+    @abstractmethod
+    async def find_tax_entities(
+        self, *, page: int = 1, limit: int = 20, fields: list[str] | None = None
+    ) -> dict[str, Any]:
+        """List tax entities."""
+
+    @abstractmethod
+    async def view_tax_entity(self, tax_entity_id: int) -> dict[str, Any]:
+        """Get one tax entity."""
+
+    @abstractmethod
+    async def find_stock_documents(
+        self,
+        doc_type: str,
+        *,
+        page: int = 1,
+        limit: int = 20,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        doc_no: str | None = None,
+        from_location: str | None = None,
+        to_location: str | None = None,
+        fields: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """List stock adjustments or transfers."""
+
+    @abstractmethod
+    async def view_stock_document(self, doc_type: str, doc_no: str) -> dict[str, Any]:
+        """Get one stock adjustment or transfer."""
+
+    @abstractmethod
+    async def view_sales_document_settlements(
+        self, doc_type: str, doc_no: str
+    ) -> dict[str, Any]:
+        """Get knock-off settlements for a sales invoice or credit note."""
+
+    @abstractmethod
+    async def view_purchase_document_settlements(
+        self, doc_type: str, doc_no: str
+    ) -> dict[str, Any]:
+        """Get knock-off settlements for a purchase invoice or return."""
+
+    @abstractmethod
+    async def find_payment_vouchers(
+        self,
+        *,
+        kind: str | None = None,
+        page: int = 1,
+        limit: int = 20,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        doc_no: str | None = None,
+        fields: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """List payment or receipt vouchers."""
+
+    @abstractmethod
+    async def view_payment_voucher(self, doc_no: str) -> dict[str, Any]:
+        """Get one payment or receipt voucher."""
+
+    @abstractmethod
+    async def view_payment_voucher_settlements(self, doc_no: str) -> dict[str, Any]:
+        """Get knock-off settlements for a payment/receipt voucher."""
+
+    @abstractmethod
+    async def find_journal_entries(
+        self,
+        *,
+        page: int = 1,
+        limit: int = 20,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        doc_no: str | None = None,
+        fields: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """List journal entries."""
+
+    @abstractmethod
+    async def view_journal_entry(self, doc_no: str) -> dict[str, Any]:
+        """Get one journal entry."""
+
+    @abstractmethod
+    async def view_journal_entry_settlements(self, doc_no: str) -> dict[str, Any]:
+        """Get knock-off settlements for a journal entry."""
+
+    @abstractmethod
+    async def find_settlements(
+        self,
+        *,
+        page: int = 1,
+        limit: int = 20,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        doc_no: str | None = None,
+        account_no: str | None = None,
+        fields: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """List knock-off settlement entries."""
+
+    @abstractmethod
+    async def view_settlement(self, doc_no: str) -> dict[str, Any]:
+        """Get one knock-off settlement entry."""
+
+    @abstractmethod
+    async def report_sales_summary(
+        self,
+        date_from: str,
+        date_to: str,
+        *,
+        group_by: str = "customer",
+        currency_code: str | None = None,
+    ) -> dict[str, Any]:
+        """Server-computed sales summary report."""
+
+    @abstractmethod
+    async def report_purchase_summary(
+        self,
+        date_from: str,
+        date_to: str,
+        *,
+        group_by: str = "supplier",
+        currency_code: str | None = None,
+    ) -> dict[str, Any]:
+        """Server-computed purchase summary report."""
+
+    @abstractmethod
+    async def report_ageing(
+        self,
+        party_type: str,
+        as_of: str,
+        *,
+        code: str | None = None,
+    ) -> dict[str, Any]:
+        """Server-computed receivable/payable ageing report."""
+
+    @abstractmethod
+    async def einvoice_view_status(self, doc_type: str, doc_no: str) -> dict[str, Any]:
+        """Check e-Invoice status, UUID, and errors on an invoice or credit note."""
+
+    @abstractmethod
+    async def einvoice_check_readiness(
+        self, doc_type: str, doc_no: str
+    ) -> dict[str, Any]:
+        """Read-only e-Invoice readiness check."""
+
+    @abstractmethod
+    async def einvoice_find_pending(
+        self,
+        doc_type: str,
+        *,
+        page: int = 1,
+        limit: int = 20,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        customer_code: str | None = None,
+        fields: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """List invoices or credit notes not yet submitted to LHDN."""
+
     # --- Phase 2: Write methods ---
 
     @abstractmethod

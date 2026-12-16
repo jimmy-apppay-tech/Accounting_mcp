@@ -33,6 +33,26 @@ EXPECTED_TOOLS = {
     "purchase_find_documents",
     "purchase_view_document",
     "ledger_find_outstanding_items",
+    "setup_find_tax_entities",
+    "setup_view_tax_entity",
+    "stock_find_documents",
+    "stock_view_document",
+    "sales_view_document_settlements",
+    "purchase_view_document_settlements",
+    "payment_find_vouchers",
+    "payment_view_voucher",
+    "payment_view_voucher_settlements",
+    "ledger_find_journal_entries",
+    "ledger_view_journal_entry",
+    "ledger_view_journal_entry_settlements",
+    "ledger_find_settlements",
+    "ledger_view_settlement",
+    "report_sales_summary",
+    "report_purchase_summary",
+    "report_ageing",
+    "einvoice_view_status",
+    "einvoice_check_readiness",
+    "einvoice_find_pending",
 }
 
 
@@ -177,7 +197,12 @@ def test_http_health_and_auth_middleware() -> None:
     with TestClient(app) as client:
         r_health = client.get("/health")
         assert r_health.status_code == 200
-        assert r_health.json() == {"status": "ok", "phase": 1, "tools": 15}
+        assert r_health.json() == {
+            "status": "ok",
+            "phase": 2,
+            "read_tools": 35,
+            "write_tools": 18,
+        }
 
         r_no_auth = client.post("/mcp/read", json={})
         assert r_no_auth.status_code == 401

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime, timezone
 from typing import Any
 
 import httpx
@@ -446,6 +447,418 @@ class AutoCountCloudAdapter(AccountingAdapter):
         rows, total = _extract_list(raw)
         rows = rows[: _clamp_limit(limit)]
         return {"data": _project_rows(rows, fields), "total_count": total}
+
+    # --- Remaining 20 Read methods ---
+
+    async def _post_listing(
+        self,
+        path: str,
+        *,
+        page: int = 1,
+        limit: int = DEFAULT_LIMIT,
+        flt: dict[str, Any] | None = None,
+        fields: list[str] | None = None,
+        strip_lines: bool = True,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"page": max(1, page)}
+        if flt:
+            body["filter"] = flt
+        raw = await self._request("POST", path, json_body=body)
+        rows, total = _extract_list(raw)
+        drop = BASE64_FIELDS | DETAIL_ARRAY_FIELDS if strip_lines else BASE64_FIELDS
+        rows = _strip_fields(rows, drop)[: _clamp_limit(limit)]
+        return {"data": _project_rows(rows, fields), "total_count": total}
+
+    async def find_tax_entities(
+        self, *, page: int = 1, limit: int = 20, fields: list[str] | None = None
+    ) -> dict[str, Any]:
+        raw = await self._request(
+            "GET", "/taxentity/listing", params={"page": max(1, page)}
+        )
+        rows, total = _extract_list(raw)
+        rows = _strip_fields(rows, BASE64_FIELDS)[: _clamp_limit(limit)]
+        return {"data": _project_rows(rows, fields), "total_count": total}
+
+    async def view_tax_entity(self, tax_entity_id: int) -> dict[str, Any]:
+        data = await self._request(
+            "GET", "/taxentity", params={"taxEntityId": tax_entity_id}
+        )
+        return _strip_fields(data, BASE64_FIELDS)
+
+    async def find_stock_documents(
+        self,
+        doc_type: str,
+        *,
+        page: int = 1,
+        limit: int = 20,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        doc_no: str | None = None,
+        from_location: str | None = None,
+        to_location: str | None = None,
+        fields: list[str] | None = None,
+    ) -> dict[str, Any]:
+        base = STOCK_ENDPOINTS.get(doc_type)
+        if not base:
+            raise ValueError(
+                f"Unsupported stock doc_type '{doc_type}'. Expected: adjustment, transfer."
+            )
+        flt: dict[str, Any] = {}
+        if date_flt := _build_date_filter(date_from, date_to):
+            flt["docDate"] = date_flt
+        if doc_no:
+            flt["docNo"] = doc_no
+        if doc_type == "transfer":
+            if from_location:
+                flt["fromLocation"] = from_location
+            if to_location:
+                flt["toLocation"] = to_location
+        return await self._post_listing(
+            f"{base}/listing", page=page, limit=limit, flt=flt, fields=fields
+        )
+
+    async def view_stock_document(self, doc_type: str, doc_no: str) -> dict[str, Any]:
+        base = STOCK_ENDPOINTS.get(doc_type)
+        if not base:
+            raise ValueError(
+                f"Unsupported stock doc_type '{doc_type}'. Expected: adjustment, transfer."
+            )
+        data = await self._request("GET", base, params={"docNo": doc_no})
+        return _strip_fields(data, BASE64_FIELDS)
+
+    async def view_sales_document_settlements(
+        self, doc_type: str, doc_no: str
+    ) -> dict[str, Any]:
+        if doc_type not in ("invoice", "credit_note"):
+            raise ValueError("doc_type must be 'invoice' or 'credit_note'.")
+        path = f"{SALES_VIEW_ENDPOINTS[doc_type]}/knockoffdetails"
+        data = await self._request("GET", path, params={"docNo": doc_no})
+        return _strip_fields(data, BASE64_FIELDS)
+
+    async def view_purchase_document_settlements(
+        self, doc_type: str, doc_no: str
+    ) -> dict[str, Any]:
+        if doc_type not in ("invoice", "return"):
+            raise ValueError("doc_type must be 'invoice' or 'return'.")
+        path = f"{PURCHASE_VIEW_ENDPOINTS[doc_type]}/knockoffdetails"
+        data = await self._request("GET", path, params={"docNo": doc_no})
+        return _strip_fields(data, BASE64_FIELDS)
+
+    async def find_payment_vouchers(
+        self,
+        *,
+        kind: str | None = None,
+        page: int = 1,
+        limit: int = 20,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        doc_no: str | None = None,
+        fields: list[str] | None = None,
+    ) -> dict[str, Any]:
+        flt: dict[str, Any] = {}
+        if date_flt := _build_date_filter(date_from, date_to):
+            flt["docDate"] = date_flt
+        if doc_no:
+            flt["docNo"] = doc_no
+        if kind == "payment":
+            flt["docType"] = "PV"
+        elif kind == "receipt":
+            flt["docType"] = "OR"
+        return await self._post_listing(
+            "/payment/listing", page=page, limit=limit, flt=flt, fields=fields
+        )
+
+    async def view_payment_voucher(self, doc_no: str) -> dict[str, Any]:
+        data = await self._request("GET", "/payment", params={"docNo": doc_no})
+        return _strip_fields(data, BASE64_FIELDS)
+
+    async def view_payment_voucher_settlements(self, doc_no: str) -> dict[str, Any]:
+        data = await self._request(
+            "GET", "/payment/knockoffdetails", params={"docNo": doc_no}
+        )
+        return _strip_fields(data, BASE64_FIELDS)
+
+    async def find_journal_entries(
+        self,
+        *,
+        page: int = 1,
+        limit: int = 20,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        doc_no: str | None = None,
+        fields: list[str] | None = None,
+    ) -> dict[str, Any]:
+        flt: dict[str, Any] = {}
+        if date_flt := _build_date_filter(date_from, date_to):
+            flt["docDate"] = date_flt
+        if doc_no:
+            flt["docNo"] = doc_no
+        return await self._post_listing(
+            "/journalentry/listing", page=page, limit=limit, flt=flt, fields=fields
+        )
+
+    async def view_journal_entry(self, doc_no: str) -> dict[str, Any]:
+        data = await self._request("GET", "/journalentry", params={"docNo": doc_no})
+        return _strip_fields(data, BASE64_FIELDS)
+
+    async def view_journal_entry_settlements(self, doc_no: str) -> dict[str, Any]:
+        data = await self._request(
+            "GET", "/journalentry/knockoffdetails", params={"docNo": doc_no}
+        )
+        return _strip_fields(data, BASE64_FIELDS)
+
+    async def find_settlements(
+        self,
+        *,
+        page: int = 1,
+        limit: int = 20,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        doc_no: str | None = None,
+        account_no: str | None = None,
+        fields: list[str] | None = None,
+    ) -> dict[str, Any]:
+        flt: dict[str, Any] = {}
+        if date_flt := _build_date_filter(date_from, date_to):
+            flt["docDate"] = date_flt
+        if doc_no:
+            flt["docNo"] = doc_no
+        if account_no:
+            flt["accNo"] = account_no
+        return await self._post_listing(
+            "/knockoffentry/listing", page=page, limit=limit, flt=flt, fields=fields
+        )
+
+    async def view_settlement(self, doc_no: str) -> dict[str, Any]:
+        data = await self._request("GET", "/knockoffentry", params={"docNo": doc_no})
+        return _strip_fields(data, BASE64_FIELDS)
+
+    async def _summarize_docs(
+        self,
+        pos_path: str,
+        neg_path: str,
+        date_from: str,
+        date_to: str,
+        *,
+        party_key: str,
+        group_by: str,
+        currency_code: str | None,
+    ) -> dict[str, Any]:
+        flt: dict[str, Any] = {"docDate": {"from": date_from, "to": date_to}}
+        pos = await self._post_listing(pos_path, page=1, limit=MAX_LIMIT, flt=flt)
+        neg = await self._post_listing(neg_path, page=1, limit=MAX_LIMIT, flt=flt)
+
+        groups: dict[str, dict[str, float]] = {}
+        totals = {"total_ex_tax": 0.0, "tax": 0.0, "final_total": 0.0}
+
+        for sign, rows in ((1.0, pos["data"]), (-1.0, neg["data"])):
+            for row in rows:
+                if row.get("cancelled"):
+                    continue
+                if currency_code and row.get("currencyCode") != currency_code:
+                    continue
+                ex_tax = float(row.get("totalExTax") or row.get("netTotal") or 0) * sign
+                tax = float(row.get("tax") or 0) * sign
+                final = float(row.get("finalTotal") or row.get("total") or 0) * sign
+                totals["total_ex_tax"] += ex_tax
+                totals["tax"] += tax
+                totals["final_total"] += final
+
+                if group_by == "period":
+                    key = str(row.get("docDate") or "")[:7] or "unknown"
+                else:
+                    key = str(row.get(party_key) or "unknown")
+                bucket = groups.setdefault(
+                    key, {"key": key, "total_ex_tax": 0.0, "tax": 0.0, "final_total": 0.0}  # type: ignore[dict-item]
+                )
+                bucket["total_ex_tax"] += ex_tax
+                bucket["tax"] += tax
+                bucket["final_total"] += final
+
+        return {
+            "totals": {k: round(v, 2) for k, v in totals.items()},
+            "rows": [
+                {
+                    "key": g["key"],
+                    "total_ex_tax": round(g["total_ex_tax"], 2),
+                    "tax": round(g["tax"], 2),
+                    "final_total": round(g["final_total"], 2),
+                }
+                for g in groups.values()
+            ],
+            "as_of": datetime.now(timezone.utc).isoformat(),
+        }
+
+    async def report_sales_summary(
+        self,
+        date_from: str,
+        date_to: str,
+        *,
+        group_by: str = "customer",
+        currency_code: str | None = None,
+    ) -> dict[str, Any]:
+        return await self._summarize_docs(
+            "/invoice/listing",
+            "/creditnote/listing",
+            date_from,
+            date_to,
+            party_key="debtorCode",
+            group_by=group_by,
+            currency_code=currency_code,
+        )
+
+    async def report_purchase_summary(
+        self,
+        date_from: str,
+        date_to: str,
+        *,
+        group_by: str = "supplier",
+        currency_code: str | None = None,
+    ) -> dict[str, Any]:
+        return await self._summarize_docs(
+            "/purchaseinvoice/listing",
+            "/purchasereturn/listing",
+            date_from,
+            date_to,
+            party_key="creditorCode",
+            group_by=group_by,
+            currency_code=currency_code,
+        )
+
+    async def report_ageing(
+        self,
+        party_type: str,
+        as_of: str,
+        *,
+        code: str | None = None,
+    ) -> dict[str, Any]:
+        if party_type not in ("customer", "supplier"):
+            raise ValueError("party_type must be 'customer' or 'supplier'.")
+        path = "/invoice/listing" if party_type == "customer" else "/purchaseinvoice/listing"
+        party_key = "debtorCode" if party_type == "customer" else "creditorCode"
+        flt: dict[str, Any] = {"docDate": {"to": as_of}}
+        if code:
+            flt[party_key] = code
+        res = await self._post_listing(path, page=1, limit=MAX_LIMIT, flt=flt)
+        as_of_dt = date.fromisoformat(as_of[:10])
+        buckets = {"current": 0.0, "30d": 0.0, "60d": 0.0, "90d_plus": 0.0}
+        for row in res["data"]:
+            if row.get("cancelled"):
+                continue
+            out = float(row.get("outstandingAmount") or 0)
+            if out <= 0:
+                continue
+            ref_str = str(row.get("dueDate") or row.get("docDate") or as_of)[:10]
+            days = (as_of_dt - date.fromisoformat(ref_str)).days
+            if days <= 0:
+                buckets["current"] += out
+            elif days <= 30:
+                buckets["30d"] += out
+            elif days <= 60:
+                buckets["60d"] += out
+            else:
+                buckets["90d_plus"] += out
+        return {
+            "party_type": party_type,
+            "as_of": as_of,
+            "buckets": {k: round(v, 2) for k, v in buckets.items()},
+            "total_outstanding": round(sum(buckets.values()), 2),
+        }
+
+    async def einvoice_view_status(self, doc_type: str, doc_no: str) -> dict[str, Any]:
+        if doc_type not in ("invoice", "credit_note"):
+            raise ValueError("doc_type must be 'invoice' or 'credit_note'.")
+        doc = await self.view_sales_document(doc_type, doc_no)
+        master = doc.get("master") if isinstance(doc.get("master"), dict) else doc
+        return {
+            "doc_no": master.get("docNo") or doc_no,
+            "e_invoice_status": master.get("eInvoiceStatus"),
+            "e_invoice_uuid": master.get("eInvoiceUuid"),
+            "e_invoice_error": master.get("eInvoiceError"),
+            "e_invoice_validated_at": master.get("eInvoiceValidatedDateTime"),
+            "e_invoice_validation_link": master.get("eInvoiceValidationLink"),
+        }
+
+    async def einvoice_check_readiness(
+        self, doc_type: str, doc_no: str
+    ) -> dict[str, Any]:
+        if doc_type not in ("invoice", "credit_note"):
+            raise ValueError("doc_type must be 'invoice' or 'credit_note'.")
+        doc = await self.view_sales_document(doc_type, doc_no)
+        master = doc.get("master") if isinstance(doc.get("master"), dict) else doc
+        details = doc.get("details") or doc.get("lines") or []
+        issues: list[dict[str, str]] = []
+
+        if not master.get("debtorCode"):
+            issues.append(
+                {"field": "debtorCode", "severity": "error", "message": "Missing customer code."}
+            )
+        else:
+            cust = await self.view_customer(str(master["debtorCode"]))
+            if not (cust.get("taxRegisterNo") or cust.get("taxEntity")):
+                issues.append(
+                    {
+                        "field": "customer.taxRegisterNo",
+                        "severity": "warning",
+                        "message": "Customer has no TIN / taxEntity linked.",
+                    }
+                )
+        if not details:
+            issues.append(
+                {"field": "details", "severity": "error", "message": "Document has no line items."}
+            )
+        for idx, line in enumerate(details, start=1):
+            if not line.get("classificationCode"):
+                issues.append(
+                    {
+                        "field": f"details[{idx}].classificationCode",
+                        "severity": "warning",
+                        "message": f"Line {idx} missing LHDN classificationCode.",
+                    }
+                )
+
+        return {
+            "ready": not any(i["severity"] == "error" for i in issues),
+            "issues": issues,
+            "checked_at": datetime.now(timezone.utc).isoformat(),
+        }
+
+    async def einvoice_find_pending(
+        self,
+        doc_type: str,
+        *,
+        page: int = 1,
+        limit: int = 20,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        customer_code: str | None = None,
+        fields: list[str] | None = None,
+    ) -> dict[str, Any]:
+        if doc_type not in ("invoice", "credit_note"):
+            raise ValueError("doc_type must be 'invoice' or 'credit_note'.")
+        res = await self.find_sales_documents(
+            doc_type,
+            page=page,
+            limit=MAX_LIMIT,
+            date_from=date_from,
+            date_to=date_to,
+            customer_code=customer_code,
+        )
+        today = date.today()
+        pending: list[dict[str, Any]] = []
+        for row in res["data"]:
+            if row.get("cancelled"):
+                continue
+            status = str(row.get("eInvoiceStatus") or "").strip().lower()
+            if status in ("valid", "submitted", "validated"):
+                continue
+            doc_dt_str = str(row.get("docDate") or "")[:10]
+            days = (today - date.fromisoformat(doc_dt_str)).days if doc_dt_str else None
+            pending.append({**row, "days_since_doc_date": days})
+
+        pending.sort(key=lambda r: str(r.get("docDate") or ""))
+        sliced = pending[: _clamp_limit(limit)]
+        return {"data": _project_rows(sliced, fields), "total_count": len(pending)}
 
     # --- Phase 2: Write helpers & 18 Write methods ---
 
