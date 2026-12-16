@@ -148,3 +148,189 @@ class AccountingAdapter(ABC):
         fields: list[str] | None = None,
     ) -> dict[str, Any]:
         """List open items for a customer or supplier account."""
+
+    # --- Phase 2: Write methods ---
+
+    @abstractmethod
+    async def save_tax_entity(
+        self,
+        action: str,
+        payload: dict[str, Any],
+        *,
+        tax_entity_id: int | None = None,
+    ) -> dict[str, Any]:
+        """Create or edit a tax entity."""
+
+    @abstractmethod
+    async def save_customer(
+        self,
+        action: str,
+        payload: dict[str, Any],
+        *,
+        code: str | None = None,
+    ) -> dict[str, Any]:
+        """Create or edit a customer."""
+
+    @abstractmethod
+    async def save_supplier(
+        self,
+        action: str,
+        payload: dict[str, Any],
+        *,
+        code: str | None = None,
+    ) -> dict[str, Any]:
+        """Create or edit a supplier."""
+
+    @abstractmethod
+    async def save_product(
+        self,
+        action: str,
+        payload: dict[str, Any],
+        *,
+        code: str | None = None,
+    ) -> dict[str, Any]:
+        """Create or edit a product."""
+
+    @abstractmethod
+    async def create_stock_document(
+        self,
+        doc_type: str,
+        header: dict[str, Any],
+        lines: list[dict[str, Any]],
+        *,
+        auto_fill: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Create a stock adjustment or transfer."""
+
+    @abstractmethod
+    async def edit_stock_document(
+        self,
+        doc_type: str,
+        doc_no: str,
+        *,
+        header_changes: dict[str, Any] | None = None,
+        lines: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Edit a stock adjustment or transfer."""
+
+    @abstractmethod
+    async def create_sales_document(
+        self,
+        doc_type: str,
+        header: dict[str, Any],
+        lines: list[dict[str, Any]],
+        *,
+        auto_fill: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Create a quotation, invoice, or credit note."""
+
+    @abstractmethod
+    async def edit_sales_document(
+        self,
+        doc_type: str,
+        doc_no: str,
+        *,
+        header_changes: dict[str, Any] | None = None,
+        lines: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Edit a quotation, invoice, or credit note."""
+
+    @abstractmethod
+    async def set_quotation_status(
+        self,
+        doc_no: str,
+        document_status: int,
+        *,
+        lost_reason: str | None = None,
+    ) -> dict[str, Any]:
+        """Update quotation status."""
+
+    @abstractmethod
+    async def create_purchase_document(
+        self,
+        doc_type: str,
+        header: dict[str, Any],
+        lines: list[dict[str, Any]],
+        *,
+        auto_fill: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Create a purchase order, invoice, or return."""
+
+    @abstractmethod
+    async def edit_purchase_document(
+        self,
+        doc_type: str,
+        doc_no: str,
+        *,
+        header_changes: dict[str, Any] | None = None,
+        lines: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Edit a purchase order, invoice, or return."""
+
+    @abstractmethod
+    async def set_purchase_order_status(
+        self,
+        doc_no: str,
+        document_status: int,
+    ) -> dict[str, Any]:
+        """Update purchase order status."""
+
+    @abstractmethod
+    async def create_payment_voucher(
+        self,
+        header: dict[str, Any],
+        lines: list[dict[str, Any]],
+        payment_details: list[dict[str, Any]],
+        *,
+        auto_fill: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Create a payment or receipt voucher."""
+
+    @abstractmethod
+    async def edit_payment_voucher(
+        self,
+        doc_no: str,
+        *,
+        header_changes: dict[str, Any] | None = None,
+        lines: list[dict[str, Any]] | None = None,
+        payment_details: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Edit a payment or receipt voucher."""
+
+    @abstractmethod
+    async def create_journal_entry(
+        self,
+        header: dict[str, Any],
+        lines: list[dict[str, Any]],
+        *,
+        auto_fill: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Create a journal entry."""
+
+    @abstractmethod
+    async def edit_journal_entry(
+        self,
+        doc_no: str,
+        *,
+        header_changes: dict[str, Any] | None = None,
+        lines: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Edit a journal entry."""
+
+    @abstractmethod
+    async def create_settlement(
+        self,
+        header: dict[str, Any],
+        lines: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Create a knock-off settlement entry."""
+
+    @abstractmethod
+    async def edit_settlement(
+        self,
+        doc_no: str,
+        *,
+        header_changes: dict[str, Any] | None = None,
+        lines: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Edit a knock-off settlement entry."""

@@ -1,0 +1,522 @@
+"""Phase 2 Write-only MCPServer with 18 guarded write tools."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from typing import Any, Literal
+
+import httpx
+from mcp.server.mcpserver import MCPServer
+
+from .adapters.autocount_cloud import AutoCountAPIError
+from .adapters.base import AccountingAdapter
+from .safety import WriteGuard
+
+
+async def _execute_guarded_write(
+    guard: WriteGuard,
+    *,
+    operation_id: str,
+    tool_name: str,
+    payload: dict[str, Any],
+    dry_run: bool,
+    confirmation_token: str | None,
+    fn: Callable[[], Awaitable[dict[str, Any]]],
+) -> dict[str, Any]:
+    if dry_run:
+        return guard.issue_dry_run(
+            operation_id=operation_id, tool_name=tool_name, payload=payload
+        )
+
+    cached = guard.check_and_begin(
+        operation_id=operation_id,
+        tool_name=tool_name,
+        payload=payload,
+        confirmation_token=confirmation_token,
+    )
+    if cached is not None:
+        return cached
+
+    try:
+        result = await fn()
+    except (AutoCountAPIError, ValueError) as exc:
+        guard.record_failure(operation_id)
+        raise exc
+    except (httpx.TimeoutException, httpx.NetworkError) as exc:
+        guard.record_unknown(operation_id, str(exc))
+        return {
+            "status": "UNKNOWN",
+            "operation_id": operation_id,
+            "error": str(exc),
+            "message": "Network/timeout error during write. Reconcile in AutoCount before retrying.",
+        }
+    except Exception as exc:
+        guard.record_unknown(operation_id, str(exc))
+        raise
+
+    guard.record_success(operation_id, result)
+    return {**result, "operation_id": operation_id}
+
+
+def create_write_mcp_server(
+    adapter: AccountingAdapter, guard: WriteGuard
+) -> MCPServer:
+    """Create and register the 18 Phase 2 write tools on MCPServer."""
+    mcp = MCPServer(
+        "autocount-write",
+        instructions=(
+            "AutoCount Cloud Accounting Write MCP Server (Phase 2). "
+            "Every write tool defaults to dry_run=True to return a preview and "
+            "payload-bound confirmation_token. Only execute with dry_run=False "
+            "after explicit human approval. e-Invoice submission is disabled."
+        ),
+    )
+
+    @mcp.tool()
+    async def setup_save_tax_entity(
+        action: Literal["create", "edit"],
+        payload: dict[str, Any],
+        operation_id: str,
+        tax_entity_id: int | None = None,
+        dry_run: bool = True,
+        confirmation_token: str | None = None,
+    ) -> dict[str, Any]:
+        """Create or edit a tax entity (dry_run=True first for confirmation_token)."""
+        return await _execute_guarded_write(
+            guard,
+            operation_id=operation_id,
+            tool_name="setup_save_tax_entity",
+            payload={"action": action, "tax_entity_id": tax_entity_id, "payload": payload},
+            dry_run=dry_run,
+            confirmation_token=confirmation_token,
+            fn=lambda: adapter.save_tax_entity(
+                action, payload, tax_entity_id=tax_entity_id
+            ),
+        )
+
+    @mcp.tool()
+    async def contact_save_customer(
+        action: Literal["create", "edit"],
+        payload: dict[str, Any],
+        operation_id: str,
+        code: str | None = None,
+        dry_run: bool = True,
+        confirmation_token: str | None = None,
+    ) -> dict[str, Any]:
+        """Create or edit a customer (AutoCount debtor)."""
+        return await _execute_guarded_write(
+            guard,
+            operation_id=operation_id,
+            tool_name="contact_save_customer",
+            payload={"action": action, "code": code, "payload": payload},
+            dry_run=dry_run,
+            confirmation_token=confirmation_token,
+            fn=lambda: adapter.save_customer(action, payload, code=code),
+        )
+
+    @mcp.tool()
+    async def contact_save_supplier(
+        action: Literal["create", "edit"],
+        payload: dict[str, Any],
+        operation_id: str,
+        code: str | None = None,
+        dry_run: bool = True,
+        confirmation_token: str | None = None,
+    ) -> dict[str, Any]:
+        """Create or edit a supplier (AutoCount creditor)."""
+        return await _execute_guarded_write(
+            guard,
+            operation_id=operation_id,
+            tool_name="contact_save_supplier",
+            payload={"action": action, "code": code, "payload": payload},
+            dry_run=dry_run,
+            confirmation_token=confirmation_token,
+            fn=lambda: adapter.save_supplier(action, payload, code=code),
+        )
+
+    @mcp.tool()
+    async def stock_save_product(
+        action: Literal["create", "edit"],
+        payload: dict[str, Any],
+        operation_id: str,
+        code: str | None = None,
+        dry_run: bool = True,
+        confirmation_token: str | None = None,
+    ) -> dict[str, Any]:
+        """Create or edit a product."""
+        return await _execute_guarded_write(
+            guard,
+            operation_id=operation_id,
+            tool_name="stock_save_product",
+            payload={"action": action, "code": code, "payload": payload},
+            dry_run=dry_run,
+            confirmation_token=confirmation_token,
+            fn=lambda: adapter.save_product(action, payload, code=code),
+        )
+
+    @mcp.tool()
+    async def stock_create_document(
+        type: Literal["adjustment", "transfer"],
+        header: dict[str, Any],
+        lines: list[dict[str, Any]],
+        operation_id: str,
+        auto_fill: dict[str, Any] | None = None,
+        dry_run: bool = True,
+        confirmation_token: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a stock adjustment or transfer."""
+        return await _execute_guarded_write(
+            guard,
+            operation_id=operation_id,
+            tool_name="stock_create_document",
+            payload={
+                "type": type,
+                "header": header,
+                "lines": lines,
+                "auto_fill": auto_fill,
+            },
+            dry_run=dry_run,
+            confirmation_token=confirmation_token,
+            fn=lambda: adapter.create_stock_document(
+                type, header, lines, auto_fill=auto_fill
+            ),
+        )
+
+    @mcp.tool()
+    async def stock_edit_document(
+        type: Literal["adjustment", "transfer"],
+        doc_no: str,
+        operation_id: str,
+        header_changes: dict[str, Any] | None = None,
+        lines: list[dict[str, Any]] | None = None,
+        dry_run: bool = True,
+        confirmation_token: str | None = None,
+    ) -> dict[str, Any]:
+        """Edit a stock adjustment or transfer (read-modify-write)."""
+        return await _execute_guarded_write(
+            guard,
+            operation_id=operation_id,
+            tool_name="stock_edit_document",
+            payload={
+                "type": type,
+                "doc_no": doc_no,
+                "header_changes": header_changes,
+                "lines": lines,
+            },
+            dry_run=dry_run,
+            confirmation_token=confirmation_token,
+            fn=lambda: adapter.edit_stock_document(
+                type, doc_no, header_changes=header_changes, lines=lines
+            ),
+        )
+
+    @mcp.tool()
+    async def sales_create_document(
+        type: Literal["quotation", "invoice", "credit_note"],
+        header: dict[str, Any],
+        lines: list[dict[str, Any]],
+        operation_id: str,
+        auto_fill: dict[str, Any] | None = None,
+        dry_run: bool = True,
+        confirmation_token: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a quotation, invoice, or credit note (e-Invoice submit flags forced False)."""
+        return await _execute_guarded_write(
+            guard,
+            operation_id=operation_id,
+            tool_name="sales_create_document",
+            payload={
+                "type": type,
+                "header": header,
+                "lines": lines,
+                "auto_fill": auto_fill,
+            },
+            dry_run=dry_run,
+            confirmation_token=confirmation_token,
+            fn=lambda: adapter.create_sales_document(
+                type, header, lines, auto_fill=auto_fill
+            ),
+        )
+
+    @mcp.tool()
+    async def sales_edit_document(
+        type: Literal["quotation", "invoice", "credit_note"],
+        doc_no: str,
+        operation_id: str,
+        header_changes: dict[str, Any] | None = None,
+        lines: list[dict[str, Any]] | None = None,
+        dry_run: bool = True,
+        confirmation_token: str | None = None,
+    ) -> dict[str, Any]:
+        """Edit a quotation, invoice, or credit note (read-modify-write)."""
+        return await _execute_guarded_write(
+            guard,
+            operation_id=operation_id,
+            tool_name="sales_edit_document",
+            payload={
+                "type": type,
+                "doc_no": doc_no,
+                "header_changes": header_changes,
+                "lines": lines,
+            },
+            dry_run=dry_run,
+            confirmation_token=confirmation_token,
+            fn=lambda: adapter.edit_sales_document(
+                type, doc_no, header_changes=header_changes, lines=lines
+            ),
+        )
+
+    @mcp.tool()
+    async def sales_set_quotation_status(
+        doc_no: str,
+        document_status: int,
+        operation_id: str,
+        lost_reason: str | None = None,
+        dry_run: bool = True,
+        confirmation_token: str | None = None,
+    ) -> dict[str, Any]:
+        """Update a quotation's status."""
+        return await _execute_guarded_write(
+            guard,
+            operation_id=operation_id,
+            tool_name="sales_set_quotation_status",
+            payload={
+                "doc_no": doc_no,
+                "document_status": document_status,
+                "lost_reason": lost_reason,
+            },
+            dry_run=dry_run,
+            confirmation_token=confirmation_token,
+            fn=lambda: adapter.set_quotation_status(
+                doc_no, document_status, lost_reason=lost_reason
+            ),
+        )
+
+    @mcp.tool()
+    async def purchase_create_document(
+        type: Literal["order", "invoice", "return"],
+        header: dict[str, Any],
+        lines: list[dict[str, Any]],
+        operation_id: str,
+        auto_fill: dict[str, Any] | None = None,
+        dry_run: bool = True,
+        confirmation_token: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a purchase order, invoice, or return."""
+        return await _execute_guarded_write(
+            guard,
+            operation_id=operation_id,
+            tool_name="purchase_create_document",
+            payload={
+                "type": type,
+                "header": header,
+                "lines": lines,
+                "auto_fill": auto_fill,
+            },
+            dry_run=dry_run,
+            confirmation_token=confirmation_token,
+            fn=lambda: adapter.create_purchase_document(
+                type, header, lines, auto_fill=auto_fill
+            ),
+        )
+
+    @mcp.tool()
+    async def purchase_edit_document(
+        type: Literal["order", "invoice", "return"],
+        doc_no: str,
+        operation_id: str,
+        header_changes: dict[str, Any] | None = None,
+        lines: list[dict[str, Any]] | None = None,
+        dry_run: bool = True,
+        confirmation_token: str | None = None,
+    ) -> dict[str, Any]:
+        """Edit a purchase order, invoice, or return (read-modify-write)."""
+        return await _execute_guarded_write(
+            guard,
+            operation_id=operation_id,
+            tool_name="purchase_edit_document",
+            payload={
+                "type": type,
+                "doc_no": doc_no,
+                "header_changes": header_changes,
+                "lines": lines,
+            },
+            dry_run=dry_run,
+            confirmation_token=confirmation_token,
+            fn=lambda: adapter.edit_purchase_document(
+                type, doc_no, header_changes=header_changes, lines=lines
+            ),
+        )
+
+    @mcp.tool()
+    async def purchase_set_order_status(
+        doc_no: str,
+        document_status: int,
+        operation_id: str,
+        dry_run: bool = True,
+        confirmation_token: str | None = None,
+    ) -> dict[str, Any]:
+        """Update a purchase order's status."""
+        return await _execute_guarded_write(
+            guard,
+            operation_id=operation_id,
+            tool_name="purchase_set_order_status",
+            payload={"doc_no": doc_no, "document_status": document_status},
+            dry_run=dry_run,
+            confirmation_token=confirmation_token,
+            fn=lambda: adapter.set_purchase_order_status(doc_no, document_status),
+        )
+
+    @mcp.tool()
+    async def payment_create_voucher(
+        header: dict[str, Any],
+        lines: list[dict[str, Any]],
+        payment_details: list[dict[str, Any]],
+        operation_id: str,
+        auto_fill: dict[str, Any] | None = None,
+        dry_run: bool = True,
+        confirmation_token: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a payment or receipt voucher."""
+        return await _execute_guarded_write(
+            guard,
+            operation_id=operation_id,
+            tool_name="payment_create_voucher",
+            payload={
+                "header": header,
+                "lines": lines,
+                "payment_details": payment_details,
+                "auto_fill": auto_fill,
+            },
+            dry_run=dry_run,
+            confirmation_token=confirmation_token,
+            fn=lambda: adapter.create_payment_voucher(
+                header, lines, payment_details, auto_fill=auto_fill
+            ),
+        )
+
+    @mcp.tool()
+    async def payment_edit_voucher(
+        doc_no: str,
+        operation_id: str,
+        header_changes: dict[str, Any] | None = None,
+        lines: list[dict[str, Any]] | None = None,
+        payment_details: list[dict[str, Any]] | None = None,
+        dry_run: bool = True,
+        confirmation_token: str | None = None,
+    ) -> dict[str, Any]:
+        """Edit a payment or receipt voucher (read-modify-write)."""
+        return await _execute_guarded_write(
+            guard,
+            operation_id=operation_id,
+            tool_name="payment_edit_voucher",
+            payload={
+                "doc_no": doc_no,
+                "header_changes": header_changes,
+                "lines": lines,
+                "payment_details": payment_details,
+            },
+            dry_run=dry_run,
+            confirmation_token=confirmation_token,
+            fn=lambda: adapter.edit_payment_voucher(
+                doc_no,
+                header_changes=header_changes,
+                lines=lines,
+                payment_details=payment_details,
+            ),
+        )
+
+    @mcp.tool()
+    async def ledger_create_journal_entry(
+        header: dict[str, Any],
+        lines: list[dict[str, Any]],
+        operation_id: str,
+        auto_fill: dict[str, Any] | None = None,
+        dry_run: bool = True,
+        confirmation_token: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a journal entry (debits must equal credits)."""
+        return await _execute_guarded_write(
+            guard,
+            operation_id=operation_id,
+            tool_name="ledger_create_journal_entry",
+            payload={"header": header, "lines": lines, "auto_fill": auto_fill},
+            dry_run=dry_run,
+            confirmation_token=confirmation_token,
+            fn=lambda: adapter.create_journal_entry(
+                header, lines, auto_fill=auto_fill
+            ),
+        )
+
+    @mcp.tool()
+    async def ledger_edit_journal_entry(
+        doc_no: str,
+        operation_id: str,
+        header_changes: dict[str, Any] | None = None,
+        lines: list[dict[str, Any]] | None = None,
+        dry_run: bool = True,
+        confirmation_token: str | None = None,
+    ) -> dict[str, Any]:
+        """Edit a journal entry (read-modify-write; debits must equal credits)."""
+        return await _execute_guarded_write(
+            guard,
+            operation_id=operation_id,
+            tool_name="ledger_edit_journal_entry",
+            payload={
+                "doc_no": doc_no,
+                "header_changes": header_changes,
+                "lines": lines,
+            },
+            dry_run=dry_run,
+            confirmation_token=confirmation_token,
+            fn=lambda: adapter.edit_journal_entry(
+                doc_no, header_changes=header_changes, lines=lines
+            ),
+        )
+
+    @mcp.tool()
+    async def ledger_create_settlement(
+        header: dict[str, Any],
+        lines: list[dict[str, Any]],
+        operation_id: str,
+        dry_run: bool = True,
+        confirmation_token: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a knock-off settlement entry."""
+        return await _execute_guarded_write(
+            guard,
+            operation_id=operation_id,
+            tool_name="ledger_create_settlement",
+            payload={"header": header, "lines": lines},
+            dry_run=dry_run,
+            confirmation_token=confirmation_token,
+            fn=lambda: adapter.create_settlement(header, lines),
+        )
+
+    @mcp.tool()
+    async def ledger_edit_settlement(
+        doc_no: str,
+        operation_id: str,
+        header_changes: dict[str, Any] | None = None,
+        lines: list[dict[str, Any]] | None = None,
+        dry_run: bool = True,
+        confirmation_token: str | None = None,
+    ) -> dict[str, Any]:
+        """Edit a knock-off settlement entry (read-modify-write)."""
+        return await _execute_guarded_write(
+            guard,
+            operation_id=operation_id,
+            tool_name="ledger_edit_settlement",
+            payload={
+                "doc_no": doc_no,
+                "header_changes": header_changes,
+                "lines": lines,
+            },
+            dry_run=dry_run,
+            confirmation_token=confirmation_token,
+            fn=lambda: adapter.edit_settlement(
+                doc_no, header_changes=header_changes, lines=lines
+            ),
+        )
+
+    return mcp

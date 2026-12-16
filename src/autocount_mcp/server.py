@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 import hmac
 from typing import Any, Literal
 
 import uvicorn
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
+from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from .adapters.autocount_cloud import AutoCountCloudAdapter
 from .adapters.base import AccountingAdapter
 from .config import Settings
+from .safety import WriteGuard
+from .write_tools import create_write_mcp_server
 
 
 class MCPAuthMiddleware:
@@ -31,7 +35,7 @@ class MCPAuthMiddleware:
         path = scope.get("path", "")
         # /messages/ requires a 128-bit session_id issued by authenticated /sse;
         # older n8n SSE clients omit auth headers on follow-up POST /messages/ calls.
-        if not path.startswith(("/mcp", "/sse")):
+        if not path.startswith(("/mcp", "/sse", "/write/sse")):
             await self.app(scope, receive, send)
             return
 
@@ -75,7 +79,7 @@ class SSEProxyFlushMiddleware:
         self.app = app
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
-        if scope["type"] != "http" or scope.get("path") != "/sse":
+        if scope["type"] != "http" or scope.get("path") not in ("/sse", "/write/sse"):
             await self.app(scope, receive, send)
             return
 
@@ -330,7 +334,7 @@ def create_app(
     settings: Settings | None = None,
     adapter: AccountingAdapter | None = None,
 ) -> Any:
-    """Build the Starlette ASGI app serving /mcp/read and /health."""
+    """Build the Starlette ASGI app serving /mcp/read, /mcp/write, SSE, and /health."""
     cfg = settings or Settings()  # type: ignore[call-arg]
     resolved_adapter = adapter or AutoCountCloudAdapter(
         base_url=cfg.autocount_base_url,
@@ -338,26 +342,57 @@ def create_app(
         api_key=cfg.autocount_api_key,
         account_book_id=cfg.autocount_account_book_id,
     )
-    mcp = create_mcp_server(resolved_adapter)
+    read_mcp = create_mcp_server(resolved_adapter)
+    write_guard = WriteGuard(secret_key=cfg.mcp_api_key)
+    write_mcp = create_write_mcp_server(resolved_adapter, write_guard)
+
     transport_security = (
         TransportSecuritySettings(enable_dns_rebinding_protection=False)
         if cfg.mcp_host == "0.0.0.0"
         else None
     )
-    app = mcp.streamable_http_app(
+    read_http = read_mcp.streamable_http_app(
         streamable_http_path="/mcp/read",
         json_response=True,
         stateless_http=True,
         host=cfg.mcp_host,
         transport_security=transport_security,
     )
-    sse_app = mcp.sse_app(
+    read_sse = read_mcp.sse_app(
         sse_path="/sse",
         message_path="/messages/",
         host=cfg.mcp_host,
         transport_security=transport_security,
     )
-    app.routes.extend(sse_app.routes)
+    write_http = write_mcp.streamable_http_app(
+        streamable_http_path="/mcp/write",
+        json_response=True,
+        stateless_http=True,
+        host=cfg.mcp_host,
+        transport_security=transport_security,
+    )
+    write_sse = write_mcp.sse_app(
+        sse_path="/write/sse",
+        message_path="/write/messages/",
+        host=cfg.mcp_host,
+        transport_security=transport_security,
+    )
+
+    @asynccontextmanager
+    async def _lifespan(_app: Starlette):
+        async with (
+            read_mcp.session_manager.run(),
+            write_mcp.session_manager.run(),
+        ):
+            yield
+
+    routes = [
+        *read_http.routes,
+        *read_sse.routes,
+        *write_http.routes,
+        *write_sse.routes,
+    ]
+    app = Starlette(routes=routes, lifespan=_lifespan)
     app.add_middleware(SSEProxyFlushMiddleware)
     app.add_middleware(MCPAuthMiddleware, api_key=cfg.mcp_api_key)
     return app
