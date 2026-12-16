@@ -261,3 +261,36 @@ def test_http_write_and_write_sse_routes() -> None:
         assert r_write.status_code == 200
         write_names = {t["name"] for t in r_write.json()["result"]["tools"]}
         assert write_names == EXPECTED_WRITE_TOOLS
+
+
+def test_auto_increment_customer_code() -> None:
+    async def _run() -> None:
+        posted: list[dict] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.method == "GET" and request.url.path.endswith("/debtor/listing"):
+                return httpx.Response(
+                    200, json={"data": [{"accNo": "300-M001"}], "totalCount": 1}
+                )
+            if request.method == "POST" and request.url.path.endswith("/debtor"):
+                posted.append(json.loads(request.content))
+                return httpx.Response(201, json={"accNo": posted[-1]["accNo"]})
+            return httpx.Response(404)
+
+        adapter = AutoCountCloudAdapter(
+            base_url="https://example.test",
+            key_id="kid",
+            api_key="akey",
+            account_book_id="76648",
+            transport=httpx.MockTransport(handler),
+        )
+        try:
+            res = await adapter.save_customer("create", {"companyName": "ABC Trading"})
+            assert res["status"] == "SUCCEEDED"
+            assert posted[-1]["accNo"] == "300-C002"
+            assert posted[-1]["parentAccNo"] == "300-0000"
+            assert posted[-1]["creditTerm"] == "C.O.D."
+        finally:
+            await adapter.aclose()
+
+    asyncio.run(_run())

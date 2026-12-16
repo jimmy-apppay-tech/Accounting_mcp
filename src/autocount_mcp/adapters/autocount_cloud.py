@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 from difflib import SequenceMatcher
+import re
 from typing import Any
 
 import httpx
@@ -997,6 +998,19 @@ class AutoCountCloudAdapter(AccountingAdapter):
             key_value=tax_entity_id,
         )
 
+    async def _next_party_code(
+        self, listing_path: str, prefix: str, letter: str
+    ) -> str:
+        raw = await self._request("GET", listing_path, params={"page": 1})
+        rows, _ = _extract_list(raw)
+        max_num = 0
+        for row in rows:
+            code = str(row.get("accNo") or row.get("code") or "")
+            m = re.search(r"(\d+)$", code)
+            if m and code.startswith(prefix):
+                max_num = max(max_num, int(m.group(1)))
+        return f"{prefix}-{letter}{max_num + 1:03d}"
+
     async def save_customer(
         self,
         action: str,
@@ -1004,8 +1018,18 @@ class AutoCountCloudAdapter(AccountingAdapter):
         *,
         code: str | None = None,
     ) -> dict[str, Any]:
+        enriched = dict(payload)
+        if action == "create":
+            if not enriched.get("accNo"):
+                enriched["accNo"] = await self._next_party_code(
+                    "/debtor/listing", "300", "C"
+                )
+            enriched.setdefault("parentAccNo", "300-0000")
+            enriched.setdefault("currencyCode", "MYR")
+            enriched.setdefault("creditTerm", "C.O.D.")
+            enriched.setdefault("isActive", True)
         return await self._save_master(
-            "/debtor", action, payload, key_param="code", key_value=code
+            "/debtor", action, enriched, key_param="code", key_value=code
         )
 
     async def save_supplier(
@@ -1015,8 +1039,18 @@ class AutoCountCloudAdapter(AccountingAdapter):
         *,
         code: str | None = None,
     ) -> dict[str, Any]:
+        enriched = dict(payload)
+        if action == "create":
+            if not enriched.get("accNo"):
+                enriched["accNo"] = await self._next_party_code(
+                    "/creditor/listing", "400", "S"
+                )
+            enriched.setdefault("parentAccNo", "400-0000")
+            enriched.setdefault("currencyCode", "MYR")
+            enriched.setdefault("creditTerm", "C.O.D.")
+            enriched.setdefault("isActive", True)
         return await self._save_master(
-            "/creditor", action, payload, key_param="code", key_value=code
+            "/creditor", action, enriched, key_param="code", key_value=code
         )
 
     async def save_product(

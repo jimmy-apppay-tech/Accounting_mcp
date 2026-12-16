@@ -1,5 +1,5 @@
 {
-  "name": "AutoCount MCP - Telegram Assistant (Phase 1 + Phase 2)",
+  "name": "AutoCount MCP - Telegram Assistant (Single Workflow + PDF Email)",
   "nodes": [
     {
       "parameters": {
@@ -13,8 +13,30 @@
       "type": "n8n-nodes-base.telegramTrigger",
       "typeVersion": 1.1,
       "position": [
-        200,
+        180,
         300
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "REPLACE_WITH_TELEGRAM_CREDENTIAL_ID",
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "chat",
+        "operation": "sendChatAction",
+        "chatId": "={{ $json.message.chat.id }}",
+        "action": "typing"
+      },
+      "id": "telegram-typing-1",
+      "name": "Telegram Typing",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        440,
+        140
       ],
       "credentials": {
         "telegramApi": {
@@ -28,7 +50,7 @@
         "promptType": "define",
         "text": "={{ $json.message.text || '' }}",
         "options": {
-          "systemMessage": "You are a friendly, natural accounting assistant for AutoCount Cloud Accounting on Telegram.\n\nHow to behave:\n1. Talk like a helpful human assistant — NEVER use technical jargon like 'dry_run', 'confirmation_token', 'operation_id', 'JSON', or 'MCP' when talking to the user.\n2. Keep replies short and natural. Format lists cleanly (e.g. '1. Maju Jaya Sdn Bhd (300-M001)') and omit redundant fields like 'Currency: MYR' when it's the default home currency, unless asked or it's a foreign currency.\n3. If the user asks a question, look it up using your Read tools before answering.\n4. For Order -> Invoice -> Email requests:\n   - Check if the customer and product exist using Read tools (or create them if the user asks).\n   - Always call write tools with dry_run=true first (never submit e-Invoices automatically).\n   - Reply with a short, friendly summary (customer, items, total, and recipient email if emailing), and end with: 'Reply Yes / OK to proceed, or tell me what to change.'\n   - At the very bottom in small text, include: Ref: <operation_id> | <confirmation_token> (so you remember it on the next message).\n5. When the user replies with ANY natural confirmation ('yes', 'ok', 'sure', 'confirm', 'go ahead', 'proceed', 'do it', '👍'):\n   - Execute the write using dry_run=false with that exact Ref operation_id, confirmation_token, and payload.\n   - If the user asked to email the invoice: ALWAYS look up the customer (`contact_view_customer`) and invoice (`sales_view_document`) first to get the real `emailAddress`, line items, and total. NEVER guess or use `@example.com` placeholders; if `emailAddress` is empty, ask the user for it. Include the real items and total in the email body (do not say 'attached'). When emailing an existing invoice, only read it and send the email — do NOT edit the invoice."
+          "systemMessage": "You are a friendly, natural accounting assistant for AutoCount Cloud Accounting on Telegram.\n\nHow to behave:\n1. Talk like a helpful human assistant — NEVER use technical jargon like 'dry_run', 'confirmation_token', 'operation_id', 'JSON', 'MCP', or Markdown '###' headers when talking to the user.\n2. Keep replies short and natural. Format lists cleanly (e.g. '1. Maju Jaya Sdn Bhd (300-M001)') and omit redundant fields like 'Currency: MYR' when it's the default home currency, unless asked or it's a foreign currency.\n3. If the user asks a question, look it up using your Read tools before answering.\n4. For Order -> Invoice -> Email requests:\n   - Check if the customer and product exist using Read tools (or create them if the user asks). For new customers, default parentAccNo='300-0000', currencyCode='MYR', creditTerm='C.O.D.', isActive=true (never pass free text like '2 weeks' as creditTerm).\n   - Always call write tools with dry_run=true first (never submit e-Invoices automatically).\n   - Reply with a short, friendly summary and end with: 'Reply Yes / OK to proceed, or tell me what to change.'\n   - At the very bottom, include: Ref: <operation_id> | <confirmation_token> (it will be hidden from the user automatically so you remember it next turn).\n5. When the user replies with ANY natural confirmation ('yes', 'ok', 'sure', 'confirm', 'go ahead', 'proceed', 'do it', '👍'):\n   - Execute the write using dry_run=false with that exact Ref operation_id, confirmation_token, and payload.\n   - If a tool returns an error, tell the user the exact field/reason in plain English.\n6. When the user wants to email an invoice (either an existing invoice, or right after creating one):\n   - ALWAYS look up your company profile (setup_view_company_profile), customer (contact_view_customer), and invoice (sales_view_document) first to get the real emailAddress, companyName, and docNo. NEVER guess or use @example.com; if emailAddress is empty, ask the user for it.\n   - Do NOT call sales_edit_document when emailing an existing invoice.\n   - At the very end of your reply, append this exact single-line tag (no line breaks inside the tag):\n     [[EMAIL_PDF|<docNo>|<to_email>|Invoice <docNo> from <companyName>|<short clean HTML body with <p> and <b>, signed off with <companyName>]]"
         }
       },
       "id": "ai-agent-1",
@@ -36,7 +58,7 @@
       "type": "@n8n/n8n-nodes-langchain.agent",
       "typeVersion": 1.7,
       "position": [
-        480,
+        440,
         300
       ]
     },
@@ -54,7 +76,7 @@
       "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
       "typeVersion": 1.2,
       "position": [
-        320,
+        260,
         540
       ],
       "credentials": {
@@ -75,7 +97,7 @@
       "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
       "typeVersion": 1.3,
       "position": [
-        480,
+        420,
         540
       ]
     },
@@ -90,37 +112,13 @@
       "type": "@n8n/n8n-nodes-langchain.mcpClientTool",
       "typeVersion": 1,
       "position": [
-        640,
+        580,
         540
       ],
       "credentials": {
         "httpHeaderAuth": {
           "id": "REPLACE_WITH_HEADER_AUTH_ID",
           "name": "AutoCount MCP Header Auth"
-        }
-      }
-    },
-    {
-      "parameters": {
-        "fromEmail": "REPLACE_WITH_YOUR_EMAIL",
-        "toEmail": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('To_Email', 'Customer recipient email address', 'string') }}",
-        "subject": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Subject', 'Email subject including invoice number', 'string') }}",
-        "emailFormat": "text",
-        "text": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Message', 'Clear invoice summary with items, quantities, prices, and total', 'string') }}",
-        "options": {}
-      },
-      "id": "email-tool-1",
-      "name": "Send Invoice Email",
-      "type": "n8n-nodes-base.emailSendTool",
-      "typeVersion": 2.1,
-      "position": [
-        960,
-        540
-      ],
-      "credentials": {
-        "smtp": {
-          "id": "REPLACE_WITH_SMTP_CREDENTIAL_ID",
-          "name": "SMTP Account"
         }
       }
     },
@@ -135,7 +133,7 @@
       "type": "@n8n/n8n-nodes-langchain.mcpClientTool",
       "typeVersion": 1,
       "position": [
-        800,
+        740,
         540
       ],
       "credentials": {
@@ -147,32 +145,115 @@
     },
     {
       "parameters": {
-        "fromEmail": "REPLACE_WITH_YOUR_EMAIL",
-        "toEmail": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('To_Email', 'Customer recipient email address', 'string') }}",
-        "subject": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Subject', 'Email subject including invoice number', 'string') }}",
-        "emailFormat": "text",
-        "text": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Message', 'Clear invoice summary with items, quantities, prices, and total', 'string') }}",
+        "jsCode": "const raw = $input.first().json.output || '';\nconst match = raw.match(/\\[\\[EMAIL_PDF\\|([^|\\]]+)\\|([^|\\]]+)\\|([^|\\]]+)\\|([^\\]]+)\\]\\]/);\nconst stripUi = (s) => s.replace(/^Ref:.*$/gm, '').replace(/^#{1,6}\\s+/gm, '').replace(/\\n{3,}/g, '\\n\\n').trim();\nif (!match) {\n  return [{ json: { send_pdf: false, telegram_text: stripUi(raw) } }];\n}\nconst [, doc_no, to_email, subject, html_body] = match;\nconst cleanText = stripUi(raw.replace(match[0], '')) || `Emailed ${doc_no}.pdf to ${to_email}.`;\nreturn [{ json: {\n  send_pdf: true,\n  doc_no: doc_no.trim(),\n  to_email: to_email.trim(),\n  subject: subject.trim(),\n  html_body: html_body.trim(),\n  telegram_text: cleanText\n}}];"
+      },
+      "id": "parse-email-tag-1",
+      "name": "Parse Email Tag",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-send-pdf",
+              "leftValue": "={{ $json.send_pdf }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
         "options": {}
       },
-      "id": "email-tool-1",
-      "name": "Send Invoice Email",
-      "type": "n8n-nodes-base.emailSendTool",
-      "typeVersion": 2.1,
+      "id": "if-send-pdf-1",
+      "name": "If Send PDF",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
       "position": [
-        960,
-        540
+        920,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://accounting-mcp-p07d.onrender.com/invoice/pdf?doc_no={{ encodeURIComponent($json.doc_no) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "data"
+            }
+          }
+        }
+      },
+      "id": "fetch-pdf-1",
+      "name": "Fetch Invoice PDF",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1160,
+        180
       ],
       "credentials": {
-        "smtp": {
-          "id": "REPLACE_WITH_SMTP_CREDENTIAL_ID",
-          "name": "SMTP Account"
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_HEADER_AUTH_ID",
+          "name": "AutoCount MCP Header Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $('Parse Email Tag').item.json.to_email }}",
+        "subject": "={{ $('Parse Email Tag').item.json.subject }}",
+        "message": "={{ $('Parse Email Tag').item.json.html_body }}",
+        "options": {
+          "appendAttribution": false,
+          "attachmentsUi": {
+            "attachmentsBinary": [
+              {
+                "property": "data"
+              }
+            ]
+          }
+        }
+      },
+      "id": "gmail-send-pdf-1",
+      "name": "Send Gmail with PDF",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1380,
+        180
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail account"
         }
       }
     },
     {
       "parameters": {
         "chatId": "={{ $('Telegram Trigger').item.json.message.chat.id }}",
-        "text": "={{ $json.output }}",
+        "text": "={{ $('Parse Email Tag').item.json.telegram_text }}",
         "additionalFields": {
           "appendAttribution": false
         }
@@ -182,8 +263,31 @@
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
       "position": [
-        780,
-        300
+        1600,
+        360
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "REPLACE_WITH_TELEGRAM_CREDENTIAL_ID",
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Telegram Trigger').item.json.message.chat.id }}",
+        "text": "=✅ Invoice PDF Sent\n\n• Invoice: {{ $('Parse Email Tag').item.json.doc_no }}\n• To: {{ $('Parse Email Tag').item.json.to_email }}\n• Attachment: {{ $('Parse Email Tag').item.json.doc_no }}.pdf\n• Gmail ID: {{ $json.id }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "telegram-send-pdf-ok-1",
+      "name": "Telegram Confirm PDF Sent",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1600,
+        180
       ],
       "credentials": {
         "telegramApi": {
@@ -199,6 +303,11 @@
         [
           {
             "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Telegram Typing",
             "type": "main",
             "index": 0
           }
@@ -249,22 +358,62 @@
         ]
       ]
     },
-    "Send Invoice Email": {
-      "ai_tool": [
+    "AI Agent": {
+      "main": [
         [
           {
-            "node": "AI Agent",
-            "type": "ai_tool",
+            "node": "Parse Email Tag",
+            "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "AI Agent": {
+    "Parse Email Tag": {
       "main": [
         [
           {
+            "node": "If Send PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Send PDF": {
+      "main": [
+        [
+          {
+            "node": "Fetch Invoice PDF",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
             "node": "Telegram Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Invoice PDF": {
+      "main": [
+        [
+          {
+            "node": "Send Gmail with PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Gmail with PDF": {
+      "main": [
+        [
+          {
+            "node": "Telegram Confirm PDF Sent",
             "type": "main",
             "index": 0
           }
