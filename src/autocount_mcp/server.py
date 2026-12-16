@@ -68,6 +68,34 @@ class MCPAuthMiddleware:
         await self.app(scope, receive, send)
 
 
+class SSEProxyFlushMiddleware:
+    """Send a 4 KB SSE comment on 200 /sse start so reverse proxies (e.g. Cloudflare) flush immediately."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] != "http" or scope.get("path") != "/sse":
+            await self.app(scope, receive, send)
+            return
+
+        async def _send(message: dict[str, Any]) -> None:
+            await send(message)
+            if (
+                message.get("type") == "http.response.start"
+                and message.get("status") == 200
+            ):
+                await send(
+                    {
+                        "type": "http.response.body",
+                        "body": b":" + (b" " * 4095) + b"\n\n",
+                        "more_body": True,
+                    }
+                )
+
+        await self.app(scope, receive, _send)
+
+
 def create_mcp_server(adapter: AccountingAdapter) -> MCPServer:
     """Create and register the 15 Phase 1 read-only tools on MCPServer."""
     mcp = MCPServer(
@@ -330,6 +358,7 @@ def create_app(
         transport_security=transport_security,
     )
     app.routes.extend(sse_app.routes)
+    app.add_middleware(SSEProxyFlushMiddleware)
     app.add_middleware(MCPAuthMiddleware, api_key=cfg.mcp_api_key)
     return app
 
