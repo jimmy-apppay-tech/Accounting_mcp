@@ -1,5 +1,5 @@
 {
-  "name": "AutoCount MCP - Telegram Assistant (Phase 1 Read-Only)",
+  "name": "AutoCount MCP - Telegram Assistant (Phase 1 + Phase 2)",
   "nodes": [
     {
       "parameters": {
@@ -26,9 +26,9 @@
     {
       "parameters": {
         "promptType": "define",
-        "text": "={{ $json.message.text }}",
+        "text": "={{ $json.message.text || '' }}",
         "options": {
-          "systemMessage": "You are an accounting assistant connected to AutoCount Cloud Accounting via read-only MCP tools. Always query live data using the AutoCount MCP tools before answering questions about customers, suppliers, products, stock balances, sales/purchase documents, or outstanding items. Keep replies concise and readable for Telegram."
+          "systemMessage": "You are a friendly, natural accounting assistant for AutoCount Cloud Accounting on Telegram.\n\nHow to behave:\n1. Talk like a helpful human assistant — NEVER use technical jargon like 'dry_run', 'confirmation_token', 'operation_id', 'JSON', or 'MCP' when talking to the user.\n2. Keep replies short and natural. Format lists cleanly (e.g. '1. Maju Jaya Sdn Bhd (300-M001)') and omit redundant fields like 'Currency: MYR' when it's the default home currency, unless asked or it's a foreign currency.\n3. If the user asks a question, look it up using your Read tools before answering.\n4. For Order -> Invoice -> Email requests:\n   - Check if the customer and product exist using Read tools (or create them if the user asks).\n   - Always call write tools with dry_run=true first (never submit e-Invoices automatically).\n   - Reply with a short, friendly summary (customer, items, total, and recipient email if emailing), and end with: 'Reply Yes / OK to proceed, or tell me what to change.'\n   - At the very bottom in small text, include: Ref: <operation_id> | <confirmation_token> (so you remember it on the next message).\n5. When the user replies with ANY natural confirmation ('yes', 'ok', 'sure', 'confirm', 'go ahead', 'proceed', 'do it', '👍'):\n   - Execute the write using dry_run=false with that exact Ref operation_id, confirmation_token, and payload.\n   - If the user asked to email the invoice: ALWAYS look up the customer (`contact_view_customer`) and invoice (`sales_view_document`) first to get the real `emailAddress`, line items, and total. NEVER guess or use `@example.com` placeholders; if `emailAddress` is empty, ask the user for it. Include the real items and total in the email body (do not say 'attached'). When emailing an existing invoice, only read it and send the email — do NOT edit the invoice."
         }
       },
       "id": "ai-agent-1",
@@ -54,8 +54,8 @@
       "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
       "typeVersion": 1.2,
       "position": [
-        380,
-        520
+        320,
+        540
       ],
       "credentials": {
         "openAiApi": {
@@ -75,38 +75,99 @@
       "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
       "typeVersion": 1.3,
       "position": [
-        520,
-        520
+        480,
+        540
       ]
     },
     {
       "parameters": {
-        "endpointUrl": "https://YOUR_MCP_HOST/mcp/read",
-        "serverTransport": "httpStreamable",
+        "sseEndpoint": "https://accounting-mcp-p07d.onrender.com/sse",
         "authentication": "headerAuth",
-        "options": {
-          "headers": {
-            "parameters": [
-              {
-                "name": "Authorization",
-                "value": "Bearer YOUR_MCP_API_KEY"
-              },
-              {
-                "name": "x-company-id",
-                "value": "YOUR_COMPANY_ID"
-              }
-            ]
-          }
-        }
+        "toolsToInclude": "all"
       },
-      "id": "mcp-client-1",
+      "id": "mcp-client-read-1",
       "name": "AutoCount MCP (Read)",
       "type": "@n8n/n8n-nodes-langchain.mcpClientTool",
       "typeVersion": 1,
       "position": [
-        680,
-        520
-      ]
+        640,
+        540
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_HEADER_AUTH_ID",
+          "name": "AutoCount MCP Header Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fromEmail": "REPLACE_WITH_YOUR_EMAIL",
+        "toEmail": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('To_Email', 'Customer recipient email address', 'string') }}",
+        "subject": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Subject', 'Email subject including invoice number', 'string') }}",
+        "emailFormat": "text",
+        "text": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Message', 'Clear invoice summary with items, quantities, prices, and total', 'string') }}",
+        "options": {}
+      },
+      "id": "email-tool-1",
+      "name": "Send Invoice Email",
+      "type": "n8n-nodes-base.emailSendTool",
+      "typeVersion": 2.1,
+      "position": [
+        960,
+        540
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "REPLACE_WITH_SMTP_CREDENTIAL_ID",
+          "name": "SMTP Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sseEndpoint": "https://accounting-mcp-p07d.onrender.com/write/sse",
+        "authentication": "headerAuth",
+        "toolsToInclude": "all"
+      },
+      "id": "mcp-client-write-1",
+      "name": "AutoCount MCP (Write)",
+      "type": "@n8n/n8n-nodes-langchain.mcpClientTool",
+      "typeVersion": 1,
+      "position": [
+        800,
+        540
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_HEADER_AUTH_ID",
+          "name": "AutoCount MCP Header Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fromEmail": "REPLACE_WITH_YOUR_EMAIL",
+        "toEmail": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('To_Email', 'Customer recipient email address', 'string') }}",
+        "subject": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Subject', 'Email subject including invoice number', 'string') }}",
+        "emailFormat": "text",
+        "text": "={{ /*n8n-auto-generated-fromAI-override*/ $fromAI('Message', 'Clear invoice summary with items, quantities, prices, and total', 'string') }}",
+        "options": {}
+      },
+      "id": "email-tool-1",
+      "name": "Send Invoice Email",
+      "type": "n8n-nodes-base.emailSendTool",
+      "typeVersion": 2.1,
+      "position": [
+        960,
+        540
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "REPLACE_WITH_SMTP_CREDENTIAL_ID",
+          "name": "SMTP Account"
+        }
+      }
     },
     {
       "parameters": {
@@ -167,6 +228,28 @@
       ]
     },
     "AutoCount MCP (Read)": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AutoCount MCP (Write)": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Invoice Email": {
       "ai_tool": [
         [
           {
