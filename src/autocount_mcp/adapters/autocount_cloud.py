@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
+from difflib import SequenceMatcher
 from typing import Any
 
 import httpx
@@ -101,14 +102,35 @@ def _extract_list(payload: Any) -> tuple[list[dict[str, Any]], int]:
     return [], 0
 
 
+def _iter_strings(obj: Any):
+    if isinstance(obj, str):
+        if obj:
+            yield obj.lower()
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            yield from _iter_strings(v)
+    elif isinstance(obj, list):
+        for item in obj:
+            yield from _iter_strings(item)
+
+
 def _matches_search(row: dict[str, Any], search_text: str | None) -> bool:
     if not search_text:
         return True
     needle = search_text.strip().lower()
     if not needle:
         return True
-    for val in row.values():
-        if isinstance(val, str) and needle in val.lower():
+    strings = list(_iter_strings(row))
+    if any(needle in s for s in strings):
+        return True
+    # Fuzzy/token fallback for minor typos (e.g. "Arabican" -> "Arabica Coffee Beans")
+    tokens = [t for t in needle.split() if len(t) >= 3]
+    if tokens and any(all(t in s or SequenceMatcher(None, t, w).ratio() >= 0.8 for t in tokens for w in [s]) for s in strings):
+        return True
+    for s in strings:
+        if len(s) >= 3 and SequenceMatcher(None, needle, s).ratio() >= 0.75:
+            return True
+        if tokens and sum(1 for t in tokens if t in s) >= max(1, len(tokens) - 1):
             return True
     return False
 

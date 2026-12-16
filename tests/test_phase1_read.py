@@ -144,6 +144,22 @@ def test_adapter_strips_base64_and_lines_and_projects_fields() -> None:
                         "totalCount": len(body["codes"]),
                     },
                 )
+            if request.url.path.endswith("/product/listing"):
+                return httpx.Response(
+                    200,
+                    json={
+                        "data": [
+                            {
+                                "product": {
+                                    "productCode": "C0F-01",
+                                    "productName": "Arabica Coffee Beans",
+                                    "price": 45.0,
+                                }
+                            }
+                        ],
+                        "totalCount": 1,
+                    },
+                )
             return httpx.Response(404, json={"message": "not found"})
 
         adapter = AutoCountCloudAdapter(
@@ -176,6 +192,11 @@ def test_adapter_strips_base64_and_lines_and_projects_fields() -> None:
 
             with pytest.raises(ValueError):
                 await adapter.check_stock_balance([f"C{i}" for i in range(51)])
+
+            prods_exact = await adapter.find_products(search_text="Arabica Coffee Beans")
+            assert len(prods_exact["data"]) == 1
+            prods_typo = await adapter.find_products(search_text="Arabican Coffee Beans")
+            assert len(prods_typo["data"]) == 1
         finally:
             await adapter.aclose()
 
