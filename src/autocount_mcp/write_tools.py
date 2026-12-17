@@ -107,7 +107,7 @@ def create_write_mcp_server(
         resolved_payload = dict(payload)
         if action == "create" and dry_run and hasattr(adapter, "_resolve_new_party_code"):
             resolved_payload["accNo"] = await adapter._resolve_new_party_code(
-                "/debtor/listing", "300", "C", resolved_payload.get("accNo")
+                "/debtor/listing", "300", resolved_payload.get("accNo")
             )
             resolved_payload.setdefault("parentAccNo", "300-0000")
             resolved_payload.setdefault("currencyCode", "MYR")
@@ -136,7 +136,7 @@ def create_write_mcp_server(
         resolved_payload = dict(payload)
         if action == "create" and dry_run and hasattr(adapter, "_resolve_new_party_code"):
             resolved_payload["accNo"] = await adapter._resolve_new_party_code(
-                "/creditor/listing", "400", "S", resolved_payload.get("accNo")
+                "/creditor/listing", "400", resolved_payload.get("accNo")
             )
             resolved_payload.setdefault("parentAccNo", "400-0000")
             resolved_payload.setdefault("currencyCode", "MYR")

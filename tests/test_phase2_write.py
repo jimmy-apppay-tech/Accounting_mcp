@@ -287,7 +287,7 @@ def test_auto_increment_customer_code() -> None:
         try:
             res = await adapter.save_customer("create", {"companyName": "ABC Trading"})
             assert res["status"] == "SUCCEEDED"
-            assert posted[-1]["accNo"] == "300-C002"
+            assert posted[-1]["accNo"] == "300-0001"
             assert posted[-1]["parentAccNo"] == "300-0000"
             assert posted[-1]["creditTerm"] == "C.O.D."
         finally:
@@ -354,7 +354,7 @@ def test_http_draft_approve_and_cancel_endpoints() -> None:
         app_body = r_app.json()
         assert app_body["status"] == "SUCCEEDED"
         assert app_body["tool"] == "contact_save_customer"
-        assert posted[-1]["accNo"] == "300-C001"
+        assert posted[-1]["accNo"] == "300-0001"
 
         # 4. Single-use: second approve fails cleanly
         assert client.post(f"/drafts/{draft_id}/approve", headers=hdrs).status_code == 400

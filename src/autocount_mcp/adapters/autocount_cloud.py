@@ -999,7 +999,7 @@ class AutoCountCloudAdapter(AccountingAdapter):
         )
 
     async def _resolve_new_party_code(
-        self, listing_path: str, prefix: str, letter: str, requested: str | None
+        self, listing_path: str, prefix: str, requested: str | None
     ) -> str:
         raw = await self._request("GET", listing_path, params={"page": 1})
         rows, _ = _extract_list(raw)
@@ -1011,13 +1011,13 @@ class AutoCountCloudAdapter(AccountingAdapter):
             return requested.strip()
         max_num = 0
         for code in existing_codes:
-            m = re.search(r"(\d+)$", code)
-            if m and code.startswith(prefix):
+            m = re.match(rf"^{re.escape(prefix)}-(\d+)$", code)
+            if m:
                 max_num = max(max_num, int(m.group(1)))
-        candidate = f"{prefix}-{letter}{max_num + 1:03d}"
+        candidate = f"{prefix}-{max_num + 1:04d}"
         while candidate.upper() in existing_codes:
             max_num += 1
-            candidate = f"{prefix}-{letter}{max_num + 1:03d}"
+            candidate = f"{prefix}-{max_num + 1:04d}"
         return candidate
 
     async def save_customer(
@@ -1030,7 +1030,7 @@ class AutoCountCloudAdapter(AccountingAdapter):
         enriched = dict(payload)
         if action == "create":
             enriched["accNo"] = await self._resolve_new_party_code(
-                "/debtor/listing", "300", "C", enriched.get("accNo")
+                "/debtor/listing", "300", enriched.get("accNo")
             )
             enriched.setdefault("parentAccNo", "300-0000")
             enriched.setdefault("currencyCode", "MYR")
@@ -1053,7 +1053,7 @@ class AutoCountCloudAdapter(AccountingAdapter):
         enriched = dict(payload)
         if action == "create":
             enriched["accNo"] = await self._resolve_new_party_code(
-                "/creditor/listing", "400", "S", enriched.get("accNo")
+                "/creditor/listing", "400", enriched.get("accNo")
             )
             enriched.setdefault("parentAccNo", "400-0000")
             enriched.setdefault("currencyCode", "MYR")
