@@ -1176,6 +1176,7 @@ class AutoCountCloudAdapter(AccountingAdapter):
         h.setdefault("docDate", date.today().isoformat())
 
         debtor_code = h.get("debtorCode")
+        customer_not_found = False
         if debtor_code:
             try:
                 cust = await self.view_customer(str(debtor_code))
@@ -1188,7 +1189,7 @@ class AutoCountCloudAdapter(AccountingAdapter):
                     if cust.get("emailAddress"):
                         h.setdefault("email", cust["emailAddress"])
             except AutoCountAPIError:
-                pass
+                customer_not_found = True
 
         h.setdefault("currencyCode", "MYR")
 
@@ -1246,7 +1247,11 @@ class AutoCountCloudAdapter(AccountingAdapter):
             enriched_lines.append(ln)
 
         missing: list[str] = []
-        if not h.get("debtorCode"):
+        if customer_not_found:
+            missing.append(
+                f"customer '{debtor_code}' does not exist in AutoCount yet (create the customer first)"
+            )
+        elif not h.get("debtorCode"):
             missing.append("customer (debtorCode)")
         if not h.get("debtorName"):
             missing.append("customer name (debtorName)")
