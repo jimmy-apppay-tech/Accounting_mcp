@@ -102,6 +102,31 @@ def test_dry_run_token_execute_idempotency_and_rmw() -> None:
         def handler(request: httpx.Request) -> httpx.Response:
             body = json.loads(request.content) if request.content else None
             requests_seen.append((request.method, request.url.path, body))
+            if request.method == "GET" and request.url.path.endswith("/debtor"):
+                return httpx.Response(
+                    200,
+                    json={
+                        "accNo": "300-A001",
+                        "companyName": "Alpha Sdn Bhd",
+                        "creditTerm": "C.O.D.",
+                        "currencyCode": "MYR",
+                    },
+                )
+            if request.method == "GET" and request.url.path.endswith("/location/listing"):
+                return httpx.Response(
+                    200,
+                    json={"data": [{"location": "HQ", "isDefault": True}], "totalCount": 1},
+                )
+            if request.method == "POST" and request.url.path.endswith("/account/listing"):
+                return httpx.Response(
+                    200,
+                    json={"data": [{"accNo": "500-0000", "description": "Sales"}], "totalCount": 1},
+                )
+            if request.method == "GET" and request.url.path.endswith("/product"):
+                return httpx.Response(
+                    200,
+                    json={"product": {"productCode": "A1", "productName": "Item A", "unit": "UNIT", "price": 10.0}},
+                )
             if request.method == "POST" and request.url.path.endswith("/invoice"):
                 return httpx.Response(
                     201,
@@ -151,7 +176,10 @@ def test_dry_run_token_execute_idempotency_and_rmw() -> None:
             dry_data = json.loads(res_dry.content[0].text)
             assert dry_data["status"] == "DRY_RUN"
             assert dry_data["preview"]["header"]["submitEInvoice"] is False
-            assert len(requests_seen) == 0
+            assert dry_data["preview"]["header"]["salesLocation"] == "HQ"
+            assert dry_data["preview"]["header"]["creditTerm"] == "C.O.D."
+            assert dry_data["preview"]["lines"][0]["accNo"] == "500-0000"
+            assert not any(m == "POST" and p.endswith("/invoice") for m, p, _ in requests_seen)
             token = dry_data["confirmation_token"]
 
             # 2. Tampered payload rejected
@@ -173,8 +201,8 @@ def test_dry_run_token_execute_idempotency_and_rmw() -> None:
                 "sales_create_document",
                 {
                     "type": "invoice",
-                    "header": {"debtorCode": "300-A001", "submitEInvoice": True},
-                    "lines": [{"itemCode": "A1", "qty": 1}],
+                    "header": dry_data["preview"]["header"],
+                    "lines": dry_data["preview"]["lines"],
                     "operation_id": "op-1",
                     "dry_run": False,
                     "confirmation_token": token,
@@ -191,8 +219,8 @@ def test_dry_run_token_execute_idempotency_and_rmw() -> None:
                 "sales_create_document",
                 {
                     "type": "invoice",
-                    "header": {"debtorCode": "300-A001", "submitEInvoice": True},
-                    "lines": [{"itemCode": "A1", "qty": 1}],
+                    "header": dry_data["preview"]["header"],
+                    "lines": dry_data["preview"]["lines"],
                     "operation_id": "op-1",
                     "dry_run": False,
                     "confirmation_token": token,

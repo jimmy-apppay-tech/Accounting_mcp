@@ -1161,6 +1161,107 @@ class AutoCountCloudAdapter(AccountingAdapter):
             path, doc_no, header_changes=header_changes, lines=lines
         )
 
+    async def prepare_sales_document(
+        self,
+        doc_type: str,
+        header: dict[str, Any],
+        lines: list[dict[str, Any]],
+    ) -> tuple[dict[str, Any], list[dict[str, Any]], list[str]]:
+        """Auto-fill required sales header/line fields from AutoCount master data and report any still-missing fields."""
+        h = dict(header)
+        if "debtorCode" not in h and h.get("customerCode"):
+            h["debtorCode"] = h.pop("customerCode")
+        if "debtorCode" not in h and h.get("code"):
+            h["debtorCode"] = h.pop("code")
+        h.setdefault("docDate", date.today().isoformat())
+
+        debtor_code = h.get("debtorCode")
+        if debtor_code:
+            try:
+                cust = await self.view_customer(str(debtor_code))
+                if isinstance(cust, dict):
+                    h.setdefault("debtorName", cust.get("companyName"))
+                    if cust.get("creditTerm"):
+                        h.setdefault("creditTerm", cust["creditTerm"])
+                    if cust.get("currencyCode"):
+                        h.setdefault("currencyCode", cust["currencyCode"])
+                    if cust.get("emailAddress"):
+                        h.setdefault("email", cust["emailAddress"])
+            except AutoCountAPIError:
+                pass
+
+        h.setdefault("currencyCode", "MYR")
+
+        if not h.get("salesLocation"):
+            try:
+                locs = await self.find_lookup_data("location", page=1, limit=50)
+                loc_rows = locs.get("data", [])
+                default_loc = next(
+                    (r.get("location") for r in loc_rows if r.get("isDefault") and r.get("location")),
+                    None,
+                )
+                if not default_loc and len(loc_rows) == 1:
+                    default_loc = loc_rows[0].get("location")
+                if default_loc:
+                    h["salesLocation"] = default_loc
+            except AutoCountAPIError:
+                pass
+
+        default_sales_acc: str | None = None
+        if any(not line.get("accNo") for line in lines):
+            try:
+                accs = await self.find_accounts(
+                    page=1, limit=10, leaf_only=True, account_types=["sales"]
+                )
+                acc_rows = accs.get("data", [])
+                if acc_rows:
+                    default_sales_acc = acc_rows[0].get("accNo") or acc_rows[0].get("accountNo")
+            except AutoCountAPIError:
+                pass
+
+        enriched_lines: list[dict[str, Any]] = []
+        for line in lines:
+            ln = dict(line)
+            if "productCode" not in ln and ln.get("itemCode"):
+                ln["productCode"] = ln.pop("itemCode")
+            if "productCode" not in ln and ln.get("code"):
+                ln["productCode"] = ln.pop("code")
+            if not ln.get("accNo") and default_sales_acc:
+                ln["accNo"] = default_sales_acc
+
+            p_code = ln.get("productCode")
+            if p_code and (not ln.get("description") or ln.get("unitPrice") is None or not ln.get("unit")):
+                try:
+                    prod = await self.view_product(str(p_code))
+                    p_inner = prod.get("product") if isinstance(prod.get("product"), dict) else prod
+                    if isinstance(p_inner, dict):
+                        if not ln.get("description") and p_inner.get("productName"):
+                            ln["description"] = p_inner["productName"]
+                        if not ln.get("unit") and p_inner.get("unit"):
+                            ln["unit"] = p_inner["unit"]
+                        if ln.get("unitPrice") is None and p_inner.get("price") is not None:
+                            ln["unitPrice"] = p_inner["price"]
+                except AutoCountAPIError:
+                    pass
+            enriched_lines.append(ln)
+
+        missing: list[str] = []
+        if not h.get("debtorCode"):
+            missing.append("customer (debtorCode)")
+        if not h.get("debtorName"):
+            missing.append("customer name (debtorName)")
+        if not h.get("creditTerm"):
+            missing.append("creditTerm (e.g. C.O.D.)")
+        if not h.get("salesLocation"):
+            missing.append("salesLocation (e.g. HQ)")
+        if not enriched_lines:
+            missing.append("at least 1 line item")
+        for idx, ln in enumerate(enriched_lines, start=1):
+            if not ln.get("accNo"):
+                missing.append(f"line {idx} sales account (accNo)")
+
+        return h, enriched_lines, missing
+
     async def create_sales_document(
         self,
         doc_type: str,
@@ -1174,7 +1275,8 @@ class AutoCountCloudAdapter(AccountingAdapter):
             raise ValueError(
                 f"Unsupported sales doc_type '{doc_type}'. Expected: quotation, invoice, credit_note."
             )
-        return await self._create_document(path, header, lines, auto_fill=auto_fill)
+        h, enriched_lines, _ = await self.prepare_sales_document(doc_type, header, lines)
+        return await self._create_document(path, h, enriched_lines, auto_fill=auto_fill)
 
     async def edit_sales_document(
         self,

@@ -247,21 +247,36 @@ def create_write_mcp_server(
         dry_run: bool = True,
         confirmation_token: str | None = None,
     ) -> dict[str, Any]:
-        """Create a quotation, invoice, or credit note (e-Invoice submit flags forced False)."""
+        """Create a quotation, invoice, or credit note (e-Invoice submit flags forced False). Auto-fills customer, default location, and sales account."""
+        resolved_header = dict(header)
+        resolved_lines = list(lines)
+        if dry_run and hasattr(adapter, "prepare_sales_document"):
+            resolved_header, resolved_lines, missing = await adapter.prepare_sales_document(
+                type, resolved_header, resolved_lines
+            )
+            if missing:
+                return {
+                    "status": "MISSING_FIELDS",
+                    "missing_fields": missing,
+                    "message": (
+                        "Cannot prepare draft yet. Please ask the user for: "
+                        + ", ".join(missing)
+                    ),
+                }
         return await _execute_guarded_write(
             guard,
             operation_id=operation_id,
             tool_name="sales_create_document",
             payload={
                 "type": type,
-                "header": header,
-                "lines": lines,
+                "header": resolved_header,
+                "lines": resolved_lines,
                 "auto_fill": auto_fill,
             },
             dry_run=dry_run,
             confirmation_token=confirmation_token,
             fn=lambda: adapter.create_sales_document(
-                type, header, lines, auto_fill=auto_fill
+                type, resolved_header, resolved_lines, auto_fill=auto_fill
             ),
         )
 
