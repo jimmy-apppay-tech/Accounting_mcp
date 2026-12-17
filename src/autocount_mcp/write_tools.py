@@ -161,7 +161,7 @@ def create_write_mcp_server(
         dry_run: bool = True,
         confirmation_token: str | None = None,
     ) -> dict[str, Any]:
-        """Create or edit a product. Required payload key: product (dict with itemCode, description, etc.)."""
+        """Create or edit a product. Payload format: {'product': {'productCode': '...', 'productName': '...', 'productType': 'I' (or 'S'/'N'), 'status': 'A', 'unit': 'UNIT', 'price': 50.0}}."""
         return await _execute_guarded_write(
             guard,
             operation_id=operation_id,

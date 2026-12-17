@@ -1073,6 +1073,25 @@ class AutoCountCloudAdapter(AccountingAdapter):
         *,
         code: str | None = None,
     ) -> dict[str, Any]:
+        if action == "create":
+            inner = dict(payload.get("product") if isinstance(payload.get("product"), dict) else payload)
+            if "productCode" not in inner and "itemCode" in inner:
+                inner["productCode"] = inner.pop("itemCode")
+            if "productName" not in inner and "description" in inner:
+                inner["productName"] = inner.pop("description")
+            inner.setdefault("productType", "I")
+            inner.setdefault("status", "A")
+            inner.setdefault("unit", "UNIT")
+            normalized = (
+                {**payload, "product": inner}
+                if isinstance(payload.get("product"), dict)
+                else {"product": inner}
+            )
+            res = await self._save_master(
+                "/product", action, normalized, key_param="code", key_value=code
+            )
+            res["productCode"] = inner.get("productCode")
+            return res
         return await self._save_master(
             "/product", action, payload, key_param="code", key_value=code
         )

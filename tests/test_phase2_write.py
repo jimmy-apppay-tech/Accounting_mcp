@@ -383,3 +383,39 @@ def test_http_draft_approve_and_cancel_endpoints() -> None:
         assert r_can.status_code == 200
         assert r_can.json()["status"] == "CANCELLED"
         assert r_can.json()["existed"] is True
+
+
+def test_save_product_normalizes_and_defaults() -> None:
+    async def _run() -> None:
+        posted: list[dict] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.method == "POST" and request.url.path.endswith("/product"):
+                posted.append(json.loads(request.content))
+                return httpx.Response(201, json={"productCode": posted[-1]["product"]["productCode"]})
+            return httpx.Response(404)
+
+        adapter = AutoCountCloudAdapter(
+            base_url="https://example.test",
+            key_id="kid",
+            api_key="akey",
+            account_book_id="76648",
+            transport=httpx.MockTransport(handler),
+        )
+        try:
+            res = await adapter.save_product(
+                "create",
+                {"itemCode": "COF-02", "description": "Ipoh Coffee Beans", "price": 50.0},
+            )
+            assert res["status"] == "SUCCEEDED"
+            assert res["productCode"] == "COF-02"
+            p = posted[-1]["product"]
+            assert p["productCode"] == "COF-02"
+            assert p["productName"] == "Ipoh Coffee Beans"
+            assert p["productType"] == "I"
+            assert p["status"] == "A"
+            assert p["unit"] == "UNIT"
+        finally:
+            await adapter.aclose()
+
+    asyncio.run(_run())
