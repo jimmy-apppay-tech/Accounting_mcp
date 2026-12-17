@@ -37,7 +37,7 @@ class MCPAuthMiddleware:
         path = scope.get("path", "")
         # /messages/ requires a 128-bit session_id issued by authenticated /sse;
         # older n8n SSE clients omit auth headers on follow-up POST /messages/ calls.
-        if not path.startswith(("/mcp", "/sse", "/write/sse", "/invoice/pdf", "/drafts")):
+        if not path.startswith(("/mcp", "/sse", "/write/sse", "/invoice/", "/drafts")):
             await self.app(scope, receive, send)
             return
 
@@ -145,6 +145,49 @@ def create_mcp_server(adapter: AccountingAdapter) -> MCPServer:
             content=pdf_bytes,
             media_type="application/pdf",
             headers={"Content-Disposition": f'attachment; filename="{doc_no}.pdf"'},
+        )
+
+    @mcp.custom_route("/invoice/email-info", methods=["GET"])
+    async def invoice_email_info(request: Request) -> JSONResponse:
+        doc_no = request.query_params.get("doc_no", "").strip()
+        doc_type = request.query_params.get("type", "invoice").strip()
+        if not doc_no:
+            return JSONResponse(
+                {"error": "Missing required query parameter: doc_no"}, status_code=400
+            )
+        company = await adapter.view_company_profile()
+        doc = await adapter.view_sales_document(doc_type, doc_no)
+        master = doc.get("master") if isinstance(doc.get("master"), dict) else doc
+        if master.get("cancelled"):
+            return JSONResponse(
+                {"error": f"Document {doc_no} is cancelled and cannot be emailed."},
+                status_code=400,
+            )
+        to_email = (master.get("email") or "").strip()
+        if not to_email and master.get("debtorCode"):
+            cust = await adapter.view_customer(str(master["debtorCode"]))
+            to_email = (cust.get("emailAddress") or "").strip()
+        if not to_email:
+            return JSONResponse(
+                {"error": f"No email address found for customer {master.get('debtorName') or master.get('debtorCode')}."},
+                status_code=400,
+            )
+        company_name = company.get("companyName") or "Our Company"
+        currency = master.get("currencyCode") or company.get("homeCurrency") or "MYR"
+        total = master.get("finalTotal") or master.get("total") or 0
+        return JSONResponse(
+            {
+                "doc_no": doc_no,
+                "to_email": to_email,
+                "company_name": company_name,
+                "debtor_name": master.get("debtorName") or master.get("debtorCode") or "Customer",
+                "subject": f"Invoice {doc_no} from {company_name}",
+                "html_body": (
+                    f"<p>Dear {master.get('debtorName') or 'Customer'},</p>"
+                    f"<p>Please find attached invoice <b>{doc_no}</b> for <b>{currency} {float(total):,.2f}</b>.</p>"
+                    f"<p>Thank you for your business.<br><b>{company_name}</b></p>"
+                ),
+            }
         )
 
     @mcp.tool()

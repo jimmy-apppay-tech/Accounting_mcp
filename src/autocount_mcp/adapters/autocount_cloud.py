@@ -1281,7 +1281,36 @@ class AutoCountCloudAdapter(AccountingAdapter):
                 f"Unsupported sales doc_type '{doc_type}'. Expected: quotation, invoice, credit_note."
             )
         h, enriched_lines, _ = await self.prepare_sales_document(doc_type, header, lines)
-        return await self._create_document(path, h, enriched_lines, auto_fill=auto_fill)
+        res = await self._create_document(path, h, enriched_lines, auto_fill=auto_fill)
+
+        doc_no = (
+            (res.get("data") or {}).get("docNo")
+            or ((res.get("data") or {}).get("master") or {}).get("docNo")
+            or h.get("docNo")
+        )
+        if not doc_no and res.get("location"):
+            m = re.search(r"docNo=([^&]+)", str(res["location"]))
+            if m:
+                doc_no = m.group(1)
+        if not doc_no and h.get("debtorCode"):
+            try:
+                found = await self.find_sales_documents(
+                    doc_type,
+                    page=1,
+                    limit=20,
+                    date_from=h.get("docDate"),
+                    date_to=h.get("docDate"),
+                    customer_code=str(h["debtorCode"]),
+                )
+                rows = found.get("data") or []
+                if rows:
+                    newest = max(rows, key=lambda r: int(r.get("docKey") or 0))
+                    doc_no = newest.get("docNo")
+            except AutoCountAPIError:
+                pass
+        if doc_no:
+            res["docNo"] = doc_no
+        return res
 
     async def edit_sales_document(
         self,
