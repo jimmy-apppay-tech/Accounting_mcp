@@ -103,7 +103,7 @@
     {
       "parameters": {
         "chatId": "={{ $('Parse Button Click').item.json.chat_id }}",
-        "text": "={{ $json.status === 'SUCCEEDED' ? '✅ Approved & Saved (' + ($json.tool || 'write') + ')' : ($json.status === 'CANCELLED' ? '❌ Cancelled.' : '⚠️ Failed: ' + ($json.error || JSON.stringify($json))) }}",
+        "text": "={{ $json.status === 'SUCCEEDED' ? '✅ Approved & Saved (' + ($json.tool || 'write') + ($json.accNo ? ' — ' + $json.accNo : ($json.data?.docNo || $json.data?.master?.docNo ? ' — ' + ($json.data?.docNo || $json.data?.master?.docNo) : '')) + ')' : ($json.status === 'CANCELLED' ? '❌ Cancelled.' : '⚠️ Failed: ' + ($json.error || JSON.stringify($json))) }}",
         "additionalFields": {
           "appendAttribution": false
         }
@@ -115,6 +115,92 @@
       "position": [
         1080,
         100
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "REPLACE_WITH_TELEGRAM_CREDENTIAL_ID",
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-sales-created",
+              "leftValue": "={{ $json.status === 'SUCCEEDED' && $json.tool === 'sales_create_document' && Boolean($json.data?.docNo || $json.data?.master?.docNo) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-sales-created-1",
+      "name": "If Sales Doc Created?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1080,
+        -60
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://accounting-mcp-p07d.onrender.com/invoice/pdf?doc_no={{ encodeURIComponent($json.data?.docNo || $json.data?.master?.docNo) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "data"
+            }
+          }
+        }
+      },
+      "id": "fetch-created-pdf-1",
+      "name": "Fetch Created PDF",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        -60
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_HEADER_AUTH_ID",
+          "name": "AutoCount MCP Header Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "sendDocument",
+        "chatId": "={{ $('Parse Button Click').item.json.chat_id }}",
+        "binaryData": true,
+        "binaryPropertyName": "data",
+        "additionalFields": {}
+      },
+      "id": "telegram-send-pdf-doc-1",
+      "name": "Telegram Send PDF",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1560,
+        -60
       ],
       "credentials": {
         "telegramApi": {
@@ -528,6 +614,33 @@
         [
           {
             "node": "Telegram Button Result",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "If Sales Doc Created?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Sales Doc Created?": {
+      "main": [
+        [
+          {
+            "node": "Fetch Created PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Created PDF": {
+      "main": [
+        [
+          {
+            "node": "Telegram Send PDF",
             "type": "main",
             "index": 0
           }

@@ -104,14 +104,23 @@ def create_write_mcp_server(
         confirmation_token: str | None = None,
     ) -> dict[str, Any]:
         """Create or edit a customer (AutoCount debtor). Required payload keys: companyName, creditTerm (valid AutoCount term like 'C.O.D.'), currencyCode ('MYR'). On create, omit accNo so the server auto-generates the next unused code."""
+        resolved_payload = dict(payload)
+        if action == "create" and dry_run and hasattr(adapter, "_resolve_new_party_code"):
+            resolved_payload["accNo"] = await adapter._resolve_new_party_code(
+                "/debtor/listing", "300", "C", resolved_payload.get("accNo")
+            )
+            resolved_payload.setdefault("parentAccNo", "300-0000")
+            resolved_payload.setdefault("currencyCode", "MYR")
+            resolved_payload.setdefault("creditTerm", "C.O.D.")
+            resolved_payload.setdefault("isActive", True)
         return await _execute_guarded_write(
             guard,
             operation_id=operation_id,
             tool_name="contact_save_customer",
-            payload={"action": action, "code": code, "payload": payload},
+            payload={"action": action, "code": code, "payload": resolved_payload},
             dry_run=dry_run,
             confirmation_token=confirmation_token,
-            fn=lambda: adapter.save_customer(action, payload, code=code),
+            fn=lambda: adapter.save_customer(action, resolved_payload, code=code),
         )
 
     @mcp.tool()
@@ -124,14 +133,23 @@ def create_write_mcp_server(
         confirmation_token: str | None = None,
     ) -> dict[str, Any]:
         """Create or edit a supplier (AutoCount creditor). Required payload keys: companyName, creditTerm, currencyCode. Optional: accNo, isActive, address, phone1, emailAddress."""
+        resolved_payload = dict(payload)
+        if action == "create" and dry_run and hasattr(adapter, "_resolve_new_party_code"):
+            resolved_payload["accNo"] = await adapter._resolve_new_party_code(
+                "/creditor/listing", "400", "S", resolved_payload.get("accNo")
+            )
+            resolved_payload.setdefault("parentAccNo", "400-0000")
+            resolved_payload.setdefault("currencyCode", "MYR")
+            resolved_payload.setdefault("creditTerm", "C.O.D.")
+            resolved_payload.setdefault("isActive", True)
         return await _execute_guarded_write(
             guard,
             operation_id=operation_id,
             tool_name="contact_save_supplier",
-            payload={"action": action, "code": code, "payload": payload},
+            payload={"action": action, "code": code, "payload": resolved_payload},
             dry_run=dry_run,
             confirmation_token=confirmation_token,
-            fn=lambda: adapter.save_supplier(action, payload, code=code),
+            fn=lambda: adapter.save_supplier(action, resolved_payload, code=code),
         )
 
     @mcp.tool()
