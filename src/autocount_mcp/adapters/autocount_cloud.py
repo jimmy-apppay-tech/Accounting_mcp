@@ -998,18 +998,27 @@ class AutoCountCloudAdapter(AccountingAdapter):
             key_value=tax_entity_id,
         )
 
-    async def _next_party_code(
-        self, listing_path: str, prefix: str, letter: str
+    async def _resolve_new_party_code(
+        self, listing_path: str, prefix: str, letter: str, requested: str | None
     ) -> str:
         raw = await self._request("GET", listing_path, params={"page": 1})
         rows, _ = _extract_list(raw)
+        existing_codes = {
+            str(row.get("accNo") or row.get("code") or "").strip().upper()
+            for row in rows
+        }
+        if requested and requested.strip().upper() not in existing_codes:
+            return requested.strip()
         max_num = 0
-        for row in rows:
-            code = str(row.get("accNo") or row.get("code") or "")
+        for code in existing_codes:
             m = re.search(r"(\d+)$", code)
             if m and code.startswith(prefix):
                 max_num = max(max_num, int(m.group(1)))
-        return f"{prefix}-{letter}{max_num + 1:03d}"
+        candidate = f"{prefix}-{letter}{max_num + 1:03d}"
+        while candidate.upper() in existing_codes:
+            max_num += 1
+            candidate = f"{prefix}-{letter}{max_num + 1:03d}"
+        return candidate
 
     async def save_customer(
         self,
@@ -1020,17 +1029,19 @@ class AutoCountCloudAdapter(AccountingAdapter):
     ) -> dict[str, Any]:
         enriched = dict(payload)
         if action == "create":
-            if not enriched.get("accNo"):
-                enriched["accNo"] = await self._next_party_code(
-                    "/debtor/listing", "300", "C"
-                )
+            enriched["accNo"] = await self._resolve_new_party_code(
+                "/debtor/listing", "300", "C", enriched.get("accNo")
+            )
             enriched.setdefault("parentAccNo", "300-0000")
             enriched.setdefault("currencyCode", "MYR")
             enriched.setdefault("creditTerm", "C.O.D.")
             enriched.setdefault("isActive", True)
-        return await self._save_master(
+        res = await self._save_master(
             "/debtor", action, enriched, key_param="code", key_value=code
         )
+        if action == "create":
+            res["accNo"] = enriched["accNo"]
+        return res
 
     async def save_supplier(
         self,
@@ -1041,17 +1052,19 @@ class AutoCountCloudAdapter(AccountingAdapter):
     ) -> dict[str, Any]:
         enriched = dict(payload)
         if action == "create":
-            if not enriched.get("accNo"):
-                enriched["accNo"] = await self._next_party_code(
-                    "/creditor/listing", "400", "S"
-                )
+            enriched["accNo"] = await self._resolve_new_party_code(
+                "/creditor/listing", "400", "S", enriched.get("accNo")
+            )
             enriched.setdefault("parentAccNo", "400-0000")
             enriched.setdefault("currencyCode", "MYR")
             enriched.setdefault("creditTerm", "C.O.D.")
             enriched.setdefault("isActive", True)
-        return await self._save_master(
+        res = await self._save_master(
             "/creditor", action, enriched, key_param="code", key_value=code
         )
+        if action == "create":
+            res["accNo"] = enriched["accNo"]
+        return res
 
     async def save_product(
         self,

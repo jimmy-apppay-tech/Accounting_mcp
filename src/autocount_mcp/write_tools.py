@@ -103,7 +103,7 @@ def create_write_mcp_server(
         dry_run: bool = True,
         confirmation_token: str | None = None,
     ) -> dict[str, Any]:
-        """Create or edit a customer (AutoCount debtor). Required payload keys: companyName, creditTerm (must be a valid AutoCount term code like 'C.O.D.', not free text), currencyCode (e.g. 'MYR'). Recommended: parentAccNo ('300-0000'), accNo, isActive (true), emailAddress."""
+        """Create or edit a customer (AutoCount debtor). Required payload keys: companyName, creditTerm (valid AutoCount term like 'C.O.D.'), currencyCode ('MYR'). On create, omit accNo so the server auto-generates the next unused code."""
         return await _execute_guarded_write(
             guard,
             operation_id=operation_id,
