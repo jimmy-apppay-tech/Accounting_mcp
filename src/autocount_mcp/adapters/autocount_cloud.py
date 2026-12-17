@@ -1473,3 +1473,115 @@ class AutoCountCloudAdapter(AccountingAdapter):
         return await self._edit_document(
             "/knockoffentry", doc_no, header_changes=header_changes, lines=lines
         )
+
+    # --- Phase 3: Destructive (Void) methods & accounting guards ---
+
+    @staticmethod
+    def _validate_void_reason(reason: str) -> str:
+        clean = (reason or "").strip()
+        if not clean:
+            raise ValueError("A void reason is mandatory.")
+        if len(clean) > 300:
+            raise ValueError("Void reason cannot exceed 300 characters.")
+        return clean
+
+    async def check_void_allowed(
+        self,
+        get_path: str,
+        doc_no: str,
+        *,
+        knockoff_path: str | None = None,
+    ) -> None:
+        """Reject voiding if document is already cancelled, e-invoiced, or settled."""
+        doc = await self._request("GET", get_path, params={"docNo": doc_no})
+        master = doc.get("master") if isinstance(doc.get("master"), dict) else doc
+        if isinstance(master, dict):
+            if master.get("cancelled"):
+                raise ValueError(f"Document '{doc_no}' is already cancelled.")
+            einvoice_status = str(master.get("eInvoiceStatus") or "").strip().lower()
+            if einvoice_status in ("valid", "submitted", "validated"):
+                raise ValueError(
+                    f"Document '{doc_no}' has e-Invoice status '{master.get('eInvoiceStatus')}'. "
+                    "Cancel in LHDN MyInvois within 72 hours or issue a Credit Note instead."
+                )
+        if knockoff_path:
+            try:
+                ko = await self._request("GET", knockoff_path, params={"docNo": doc_no})
+                rows, _ = _extract_list(ko)
+                if not rows and isinstance(ko, dict) and (ko.get("knockOffDocNo") or ko.get("knockOffAmount")):
+                    rows = [ko]
+                if rows:
+                    raise ValueError(
+                        f"Document '{doc_no}' has existing payments/settlements. "
+                        "Void or un-knock-off the settlement first."
+                    )
+            except AutoCountAPIError as exc:
+                if exc.status_code != 404:
+                    raise
+
+    async def _void_document(
+        self,
+        base_path: str,
+        doc_no: str,
+        reason: str,
+        *,
+        check_knockoff: bool = False,
+    ) -> dict[str, Any]:
+        clean_reason = self._validate_void_reason(reason)
+        ko_path = f"{base_path}/knockoffdetails" if check_knockoff else None
+        await self.check_void_allowed(base_path, doc_no, knockoff_path=ko_path)
+        res = await self._write_request(
+            "POST",
+            f"{base_path}/void",
+            params={"docNo": doc_no},
+            json_body={"voidReason": clean_reason},
+        )
+        res["docNo"] = doc_no
+        res["voidReason"] = clean_reason
+        return res
+
+    async def cancel_stock_document(
+        self, doc_type: str, doc_no: str, reason: str
+    ) -> dict[str, Any]:
+        path = STOCK_ENDPOINTS.get(doc_type)
+        if not path:
+            raise ValueError(
+                f"Unsupported stock doc_type '{doc_type}'. Expected: adjustment, transfer."
+            )
+        return await self._void_document(path, doc_no, reason, check_knockoff=False)
+
+    async def cancel_sales_document(
+        self, doc_type: str, doc_no: str, reason: str
+    ) -> dict[str, Any]:
+        path = SALES_VIEW_ENDPOINTS.get(doc_type)
+        if not path:
+            raise ValueError(
+                f"Unsupported sales doc_type '{doc_type}'. Expected: quotation, invoice, credit_note."
+            )
+        return await self._void_document(
+            path, doc_no, reason, check_knockoff=(doc_type != "quotation")
+        )
+
+    async def cancel_purchase_document(
+        self, doc_type: str, doc_no: str, reason: str
+    ) -> dict[str, Any]:
+        path = PURCHASE_VIEW_ENDPOINTS.get(doc_type)
+        if not path:
+            raise ValueError(
+                f"Unsupported purchase doc_type '{doc_type}'. Expected: order, invoice, return."
+            )
+        return await self._void_document(
+            path, doc_no, reason, check_knockoff=(doc_type != "order")
+        )
+
+    async def cancel_payment_voucher(
+        self, doc_no: str, reason: str
+    ) -> dict[str, Any]:
+        return await self._void_document("/payment", doc_no, reason, check_knockoff=True)
+
+    async def cancel_journal_entry(
+        self, doc_no: str, reason: str
+    ) -> dict[str, Any]:
+        return await self._void_document(
+            "/journalentry", doc_no, reason, check_knockoff=True
+        )

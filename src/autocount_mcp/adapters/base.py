@@ -495,3 +495,35 @@ class AccountingAdapter(ABC):
         lines: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Edit a knock-off settlement entry."""
+
+    # --- Phase 3: Destructive (Void) methods ---
+
+    @abstractmethod
+    async def cancel_stock_document(
+        self, doc_type: str, doc_no: str, reason: str
+    ) -> dict[str, Any]:
+        """Void a stock adjustment or transfer."""
+
+    @abstractmethod
+    async def cancel_sales_document(
+        self, doc_type: str, doc_no: str, reason: str
+    ) -> dict[str, Any]:
+        """Void a quotation, invoice, or credit note."""
+
+    @abstractmethod
+    async def cancel_purchase_document(
+        self, doc_type: str, doc_no: str, reason: str
+    ) -> dict[str, Any]:
+        """Void a purchase order, invoice, or return."""
+
+    @abstractmethod
+    async def cancel_payment_voucher(
+        self, doc_no: str, reason: str
+    ) -> dict[str, Any]:
+        """Void a payment or receipt voucher."""
+
+    @abstractmethod
+    async def cancel_journal_entry(
+        self, doc_no: str, reason: str
+    ) -> dict[str, Any]:
+        """Void a journal entry."""

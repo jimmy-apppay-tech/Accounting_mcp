@@ -17,17 +17,25 @@ from starlette.routing import Route
 from .adapters.autocount_cloud import AutoCountAPIError, AutoCountCloudAdapter
 from .adapters.base import AccountingAdapter
 from .config import Settings
+from .destructive_tools import create_destructive_mcp_server
 from .pdf_invoice import render_invoice_pdf
 from .safety import WriteGuard
 from .write_tools import create_write_mcp_server, execute_draft
 
 
 class MCPAuthMiddleware:
-    """Pure ASGI middleware enforcing Bearer token on /mcp/*, /sse, /messages/*."""
+    """Pure ASGI middleware enforcing Bearer token on MCP, PDF, and draft routes."""
 
-    def __init__(self, app: Any, *, api_key: str) -> None:
+    def __init__(
+        self,
+        app: Any,
+        *,
+        api_key: str,
+        destructive_api_key: str | None = None,
+    ) -> None:
         self.app = app
         self._api_key = api_key
+        self._destructive_key = destructive_api_key or api_key
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         if scope["type"] != "http":
@@ -37,7 +45,9 @@ class MCPAuthMiddleware:
         path = scope.get("path", "")
         # /messages/ requires a 128-bit session_id issued by authenticated /sse;
         # older n8n SSE clients omit auth headers on follow-up POST /messages/ calls.
-        if not path.startswith(("/mcp", "/sse", "/write/sse", "/invoice/", "/drafts")):
+        if not path.startswith(
+            ("/mcp", "/sse", "/write/sse", "/destructive/sse", "/invoice/", "/drafts")
+        ):
             await self.app(scope, receive, send)
             return
 
@@ -61,10 +71,15 @@ class MCPAuthMiddleware:
             return
 
         token = auth[len("Bearer ") :].strip()
-        if not hmac.compare_digest(token, self._api_key):
+        expected = (
+            self._destructive_key
+            if path.startswith(("/mcp/destructive", "/destructive/sse"))
+            else self._api_key
+        )
+        if not hmac.compare_digest(token, expected):
             print(
                 f"[MCPAuth] 401 on {path}: token mismatch "
-                f"(got len={len(token)}, expected len={len(self._api_key)})",
+                f"(got len={len(token)}, expected len={len(expected)})",
                 flush=True,
             )
             resp = JSONResponse({"error": "Invalid API key."}, status_code=401)
@@ -81,7 +96,11 @@ class SSEProxyFlushMiddleware:
         self.app = app
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
-        if scope["type"] != "http" or scope.get("path") not in ("/sse", "/write/sse"):
+        if scope["type"] != "http" or scope.get("path") not in (
+            "/sse",
+            "/write/sse",
+            "/destructive/sse",
+        ):
             await self.app(scope, receive, send)
             return
 
@@ -117,7 +136,13 @@ def create_mcp_server(adapter: AccountingAdapter) -> MCPServer:
     @mcp.custom_route("/health", methods=["GET"])
     async def health(_request: Request) -> JSONResponse:
         return JSONResponse(
-            {"status": "ok", "phase": 2, "read_tools": 35, "write_tools": 18}
+            {
+                "status": "ok",
+                "phase": 3,
+                "read_tools": 35,
+                "write_tools": 18,
+                "destructive_tools": 5,
+            }
         )
 
     @mcp.custom_route("/invoice/pdf", methods=["GET"])
@@ -635,6 +660,7 @@ def create_app(
     read_mcp = create_mcp_server(resolved_adapter)
     write_guard = WriteGuard(secret_key=cfg.mcp_api_key)
     write_mcp = create_write_mcp_server(resolved_adapter, write_guard)
+    destructive_mcp = create_destructive_mcp_server(resolved_adapter, write_guard)
 
     transport_security = (
         TransportSecuritySettings(enable_dns_rebinding_protection=False)
@@ -667,12 +693,26 @@ def create_app(
         host=cfg.mcp_host,
         transport_security=transport_security,
     )
+    destructive_http = destructive_mcp.streamable_http_app(
+        streamable_http_path="/mcp/destructive",
+        json_response=True,
+        stateless_http=True,
+        host=cfg.mcp_host,
+        transport_security=transport_security,
+    )
+    destructive_sse = destructive_mcp.sse_app(
+        sse_path="/destructive/sse",
+        message_path="/destructive/messages/",
+        host=cfg.mcp_host,
+        transport_security=transport_security,
+    )
 
     @asynccontextmanager
     async def _lifespan(_app: Starlette):
         async with (
             read_mcp.session_manager.run(),
             write_mcp.session_manager.run(),
+            destructive_mcp.session_manager.run(),
         ):
             yield
 
@@ -700,12 +740,18 @@ def create_app(
         *read_sse.routes,
         *write_http.routes,
         *write_sse.routes,
+        *destructive_http.routes,
+        *destructive_sse.routes,
         Route("/drafts/{draft_id}/approve", approve_draft, methods=["POST"]),
         Route("/drafts/{draft_id}/cancel", cancel_draft, methods=["POST"]),
     ]
     app = Starlette(routes=routes, lifespan=_lifespan)
     app.add_middleware(SSEProxyFlushMiddleware)
-    app.add_middleware(MCPAuthMiddleware, api_key=cfg.mcp_api_key)
+    app.add_middleware(
+        MCPAuthMiddleware,
+        api_key=cfg.mcp_api_key,
+        destructive_api_key=cfg.mcp_destructive_api_key,
+    )
     return app
 
 

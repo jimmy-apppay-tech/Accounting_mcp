@@ -220,9 +220,10 @@ def test_http_health_and_auth_middleware() -> None:
         assert r_health.status_code == 200
         assert r_health.json() == {
             "status": "ok",
-            "phase": 2,
+            "phase": 3,
             "read_tools": 35,
             "write_tools": 18,
+            "destructive_tools": 5,
         }
 
         r_no_auth = client.post("/mcp/read", json={})

@@ -648,6 +648,21 @@ async def execute_draft(
             header_changes=p.get("header_changes"),
             lines=p.get("lines"),
         ),
+        "stock_cancel_document": lambda: adapter.cancel_stock_document(
+            p["type"], p["doc_no"], p["reason"]
+        ),
+        "sales_cancel_document": lambda: adapter.cancel_sales_document(
+            p["type"], p["doc_no"], p["reason"]
+        ),
+        "purchase_cancel_document": lambda: adapter.cancel_purchase_document(
+            p["type"], p["doc_no"], p["reason"]
+        ),
+        "payment_cancel_voucher": lambda: adapter.cancel_payment_voucher(
+            p["doc_no"], p["reason"]
+        ),
+        "ledger_cancel_journal_entry": lambda: adapter.cancel_journal_entry(
+            p["doc_no"], p["reason"]
+        ),
     }
 
     fn = dispatch.get(tool_name)

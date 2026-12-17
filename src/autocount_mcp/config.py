@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     autocount_account_book_id: str = Field(..., alias="AUTOCOUNT_ACCOUNT_BOOK_ID")
 
     mcp_api_key: str = Field(..., alias="MCP_API_KEY")
+    mcp_destructive_api_key: str | None = Field(
+        default=None, alias="MCP_DESTRUCTIVE_API_KEY"
+    )
     mcp_host: str = Field(default="0.0.0.0", alias="MCP_HOST")
     mcp_port: int = Field(default=8000, alias="MCP_PORT")
 
