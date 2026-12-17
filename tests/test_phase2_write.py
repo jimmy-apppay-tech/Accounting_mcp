@@ -294,3 +294,92 @@ def test_auto_increment_customer_code() -> None:
             await adapter.aclose()
 
     asyncio.run(_run())
+
+
+def test_http_draft_approve_and_cancel_endpoints() -> None:
+    cfg = _make_settings()
+    posted: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and request.url.path.endswith("/debtor/listing"):
+            return httpx.Response(200, json={"data": [], "totalCount": 0})
+        if request.method == "POST" and request.url.path.endswith("/debtor"):
+            posted.append(json.loads(request.content))
+            return httpx.Response(201, json={"accNo": posted[-1]["accNo"]})
+        return httpx.Response(404)
+
+    adapter = AutoCountCloudAdapter(
+        base_url=cfg.autocount_base_url,
+        key_id=cfg.autocount_key_id,
+        api_key=cfg.autocount_api_key,
+        account_book_id=cfg.autocount_account_book_id,
+        transport=httpx.MockTransport(handler),
+    )
+    app = create_app(settings=cfg, adapter=adapter)
+    hdrs = {
+        "Authorization": "Bearer secret-mcp-token",
+        "Accept": "application/json, text/event-stream",
+    }
+    with TestClient(app) as client:
+        # 1. Auth required
+        assert client.post("/drafts/abc/approve").status_code == 401
+
+        # 2. Issue dry-run via /mcp/write
+        r_dry = client.post(
+            "/mcp/write",
+            headers=hdrs,
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "contact_save_customer",
+                    "arguments": {
+                        "action": "create",
+                        "payload": {"companyName": "ABC Trading"},
+                        "operation_id": "op-btn-1",
+                        "dry_run": True,
+                    },
+                },
+            },
+        )
+        assert r_dry.status_code == 200
+        dry_body = json.loads(r_dry.json()["result"]["content"][0]["text"])
+        draft_id = dry_body["draft_id"]
+        assert len(posted) == 0
+
+        # 3. Deterministic approve via HTTP (no LLM)
+        r_app = client.post(f"/drafts/{draft_id}/approve", headers=hdrs)
+        assert r_app.status_code == 200
+        app_body = r_app.json()
+        assert app_body["status"] == "SUCCEEDED"
+        assert app_body["tool"] == "contact_save_customer"
+        assert posted[-1]["accNo"] == "300-C001"
+
+        # 4. Single-use: second approve fails cleanly
+        assert client.post(f"/drafts/{draft_id}/approve", headers=hdrs).status_code == 400
+
+        # 5. Cancel flow
+        r_dry2 = client.post(
+            "/mcp/write",
+            headers=hdrs,
+            json={
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "contact_save_customer",
+                    "arguments": {
+                        "action": "create",
+                        "payload": {"companyName": "Cancel Co"},
+                        "operation_id": "op-btn-2",
+                        "dry_run": True,
+                    },
+                },
+            },
+        )
+        draft_id2 = json.loads(r_dry2.json()["result"]["content"][0]["text"])["draft_id"]
+        r_can = client.post(f"/drafts/{draft_id2}/cancel", headers=hdrs)
+        assert r_can.status_code == 200
+        assert r_can.json()["status"] == "CANCELLED"
+        assert r_can.json()["existed"] is True

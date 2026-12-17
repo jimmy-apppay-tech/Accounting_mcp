@@ -12,13 +12,14 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
 
-from .adapters.autocount_cloud import AutoCountCloudAdapter
+from .adapters.autocount_cloud import AutoCountAPIError, AutoCountCloudAdapter
 from .adapters.base import AccountingAdapter
 from .config import Settings
 from .pdf_invoice import render_invoice_pdf
 from .safety import WriteGuard
-from .write_tools import create_write_mcp_server
+from .write_tools import create_write_mcp_server, execute_draft
 
 
 class MCPAuthMiddleware:
@@ -36,7 +37,7 @@ class MCPAuthMiddleware:
         path = scope.get("path", "")
         # /messages/ requires a 128-bit session_id issued by authenticated /sse;
         # older n8n SSE clients omit auth headers on follow-up POST /messages/ calls.
-        if not path.startswith(("/mcp", "/sse", "/write/sse", "/invoice/pdf")):
+        if not path.startswith(("/mcp", "/sse", "/write/sse", "/invoice/pdf", "/drafts")):
             await self.app(scope, receive, send)
             return
 
@@ -632,11 +633,32 @@ def create_app(
         ):
             yield
 
+    async def approve_draft(request: Request) -> JSONResponse:
+        draft_id = request.path_params["draft_id"]
+        try:
+            res = await execute_draft(resolved_adapter, write_guard, draft_id)
+            return JSONResponse(res)
+        except ValueError as exc:
+            return JSONResponse({"status": "ERROR", "error": str(exc)}, status_code=400)
+        except AutoCountAPIError as exc:
+            return JSONResponse(
+                {"status": "ERROR", "error": str(exc)}, status_code=exc.status_code
+            )
+        except RuntimeError as exc:
+            return JSONResponse({"status": "ERROR", "error": str(exc)}, status_code=409)
+
+    async def cancel_draft(request: Request) -> JSONResponse:
+        draft_id = request.path_params["draft_id"]
+        cancelled = write_guard.cancel_draft(draft_id)
+        return JSONResponse({"status": "CANCELLED", "draft_id": draft_id, "existed": cancelled})
+
     routes = [
         *read_http.routes,
         *read_sse.routes,
         *write_http.routes,
         *write_sse.routes,
+        Route("/drafts/{draft_id}/approve", approve_draft, methods=["POST"]),
+        Route("/drafts/{draft_id}/cancel", cancel_draft, methods=["POST"]),
     ]
     app = Starlette(routes=routes, lifespan=_lifespan)
     app.add_middleware(SSEProxyFlushMiddleware)

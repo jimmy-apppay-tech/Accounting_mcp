@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import secrets
 import time
 from typing import Any
 
@@ -75,6 +76,7 @@ class WriteGuard:
         self._ttl = ttl_seconds
         self._operations: dict[str, dict[str, Any]] = {}
         self._consumed_tokens: set[str] = set()
+        self._drafts: dict[str, dict[str, Any]] = {}
 
     def _sign(self, operation_id: str, payload_hash: str, expires_at: int) -> str:
         msg = f"{operation_id}:{payload_hash}:{expires_at}".encode("utf-8")
@@ -92,18 +94,45 @@ class WriteGuard:
         payload_hash = _canonical_hash(tool_name, clean)
         expires_at = int(time.time()) + self._ttl
         token = self._sign(operation_id, payload_hash, expires_at)
+        draft_id = secrets.token_urlsafe(9)
+        self._drafts[draft_id] = {
+            "draft_id": draft_id,
+            "operation_id": operation_id,
+            "tool_name": tool_name,
+            "payload": clean,
+            "confirmation_token": token,
+            "expires_at": expires_at,
+        }
         return {
             "status": "DRY_RUN",
+            "draft_id": draft_id,
             "operation_id": operation_id,
             "tool": tool_name,
             "preview": clean,
             "confirmation_token": token,
             "expires_in_seconds": self._ttl,
             "message": (
-                "Dry-run preview generated. Have a human review the preview and "
-                "re-call with dry_run=False and this confirmation_token to execute."
+                "Dry-run preview generated. Present the summary to the user "
+                "with Approve/Cancel buttons using draft_id."
             ),
         }
+
+    def get_draft(self, draft_id: str) -> dict[str, Any]:
+        draft = self._drafts.get(draft_id)
+        if not draft:
+            raise ValueError(f"Draft '{draft_id}' not found or already processed.")
+        if int(time.time()) > draft["expires_at"]:
+            self._drafts.pop(draft_id, None)
+            raise ValueError(f"Draft '{draft_id}' has expired.")
+        return draft
+
+    def pop_draft(self, draft_id: str) -> dict[str, Any]:
+        draft = self.get_draft(draft_id)
+        self._drafts.pop(draft_id, None)
+        return draft
+
+    def cancel_draft(self, draft_id: str) -> bool:
+        return self._drafts.pop(draft_id, None) is not None
 
     def check_and_begin(
         self,

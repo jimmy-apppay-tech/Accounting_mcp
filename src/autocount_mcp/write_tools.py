@@ -520,3 +520,105 @@ def create_write_mcp_server(
         )
 
     return mcp
+
+
+async def execute_draft(
+    adapter: AccountingAdapter, guard: WriteGuard, draft_id: str
+) -> dict[str, Any]:
+    """Deterministically execute a stored dry-run draft without LLM involvement."""
+    draft = guard.pop_draft(draft_id)
+    tool_name = draft["tool_name"]
+    p = draft["payload"]
+    op_id = draft["operation_id"]
+    token = draft["confirmation_token"]
+
+    dispatch: dict[str, Callable[[], Awaitable[dict[str, Any]]]] = {
+        "setup_save_tax_entity": lambda: adapter.save_tax_entity(
+            p["action"], p["payload"], tax_entity_id=p.get("tax_entity_id")
+        ),
+        "contact_save_customer": lambda: adapter.save_customer(
+            p["action"], p["payload"], code=p.get("code")
+        ),
+        "contact_save_supplier": lambda: adapter.save_supplier(
+            p["action"], p["payload"], code=p.get("code")
+        ),
+        "stock_save_product": lambda: adapter.save_product(
+            p["action"], p["payload"], code=p.get("code")
+        ),
+        "stock_create_document": lambda: adapter.create_stock_document(
+            p["type"], p["header"], p["lines"], auto_fill=p.get("auto_fill")
+        ),
+        "stock_edit_document": lambda: adapter.edit_stock_document(
+            p["type"],
+            p["doc_no"],
+            header_changes=p.get("header_changes"),
+            lines=p.get("lines"),
+        ),
+        "sales_create_document": lambda: adapter.create_sales_document(
+            p["type"], p["header"], p["lines"], auto_fill=p.get("auto_fill")
+        ),
+        "sales_edit_document": lambda: adapter.edit_sales_document(
+            p["type"],
+            p["doc_no"],
+            header_changes=p.get("header_changes"),
+            lines=p.get("lines"),
+        ),
+        "sales_set_quotation_status": lambda: adapter.set_quotation_status(
+            p["doc_no"], p["document_status"], lost_reason=p.get("lost_reason")
+        ),
+        "purchase_create_document": lambda: adapter.create_purchase_document(
+            p["type"], p["header"], p["lines"], auto_fill=p.get("auto_fill")
+        ),
+        "purchase_edit_document": lambda: adapter.edit_purchase_document(
+            p["type"],
+            p["doc_no"],
+            header_changes=p.get("header_changes"),
+            lines=p.get("lines"),
+        ),
+        "purchase_set_order_status": lambda: adapter.set_purchase_order_status(
+            p["doc_no"], p["document_status"]
+        ),
+        "payment_create_voucher": lambda: adapter.create_payment_voucher(
+            p["header"],
+            p["lines"],
+            p["payment_details"],
+            auto_fill=p.get("auto_fill"),
+        ),
+        "payment_edit_voucher": lambda: adapter.edit_payment_voucher(
+            p["doc_no"],
+            header_changes=p.get("header_changes"),
+            lines=p.get("lines"),
+            payment_details=p.get("payment_details"),
+        ),
+        "ledger_create_journal_entry": lambda: adapter.create_journal_entry(
+            p["header"], p["lines"], auto_fill=p.get("auto_fill")
+        ),
+        "ledger_edit_journal_entry": lambda: adapter.edit_journal_entry(
+            p["doc_no"],
+            header_changes=p.get("header_changes"),
+            lines=p.get("lines"),
+        ),
+        "ledger_create_settlement": lambda: adapter.create_settlement(
+            p["header"], p["lines"]
+        ),
+        "ledger_edit_settlement": lambda: adapter.edit_settlement(
+            p["doc_no"],
+            header_changes=p.get("header_changes"),
+            lines=p.get("lines"),
+        ),
+    }
+
+    fn = dispatch.get(tool_name)
+    if fn is None:
+        raise ValueError(f"Unsupported draft tool '{tool_name}'.")
+
+    result = await _execute_guarded_write(
+        guard,
+        operation_id=op_id,
+        tool_name=tool_name,
+        payload=p,
+        dry_run=False,
+        confirmation_token=token,
+        fn=fn,
+    )
+    return {"tool": tool_name, **result}
