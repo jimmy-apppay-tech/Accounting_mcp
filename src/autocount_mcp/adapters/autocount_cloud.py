@@ -1066,6 +1066,47 @@ class AutoCountCloudAdapter(AccountingAdapter):
             res["accNo"] = enriched["accNo"]
         return res
 
+    async def _resolve_new_product_code(self, requested: str | None) -> str:
+        raw = await self._request("POST", "/product/listing", json_body={"page": 1})
+        rows, _ = _extract_list(raw)
+        existing_codes = set()
+        for row in rows:
+            inner = row.get("product") if isinstance(row.get("product"), dict) else row
+            c = str(inner.get("productCode") or "").strip().upper()
+            if c:
+                existing_codes.add(c)
+        if requested and requested.strip().upper() not in existing_codes:
+            return requested.strip()
+        max_num = 0
+        for code in existing_codes:
+            m = re.match(r"^ITM-(\d+)$", code)
+            if m:
+                max_num = max(max_num, int(m.group(1)))
+        candidate = f"ITM-{max_num + 1:04d}"
+        while candidate.upper() in existing_codes:
+            max_num += 1
+            candidate = f"ITM-{max_num + 1:04d}"
+        return candidate
+
+    def _normalize_product_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
+        inner = dict(
+            payload.get("product") if isinstance(payload.get("product"), dict) else payload
+        )
+        if "productCode" not in inner and "itemCode" in inner:
+            inner["productCode"] = inner.pop("itemCode")
+        if "productName" not in inner and "description" in inner:
+            inner["productName"] = inner.pop("description")
+        if "productCategoryName" not in inner and "category" in inner:
+            inner["productCategoryName"] = inner.pop("category")
+        inner.setdefault("productType", "I")
+        inner.setdefault("status", "A")
+        inner.setdefault("unit", "UNIT")
+        return (
+            {**payload, "product": inner}
+            if isinstance(payload.get("product"), dict)
+            else {"product": inner}
+        )
+
     async def save_product(
         self,
         action: str,
@@ -1074,23 +1115,15 @@ class AutoCountCloudAdapter(AccountingAdapter):
         code: str | None = None,
     ) -> dict[str, Any]:
         if action == "create":
-            inner = dict(payload.get("product") if isinstance(payload.get("product"), dict) else payload)
-            if "productCode" not in inner and "itemCode" in inner:
-                inner["productCode"] = inner.pop("itemCode")
-            if "productName" not in inner and "description" in inner:
-                inner["productName"] = inner.pop("description")
-            inner.setdefault("productType", "I")
-            inner.setdefault("status", "A")
-            inner.setdefault("unit", "UNIT")
-            normalized = (
-                {**payload, "product": inner}
-                if isinstance(payload.get("product"), dict)
-                else {"product": inner}
+            normalized = self._normalize_product_payload(payload)
+            inner = normalized["product"]
+            inner["productCode"] = await self._resolve_new_product_code(
+                inner.get("productCode")
             )
             res = await self._save_master(
                 "/product", action, normalized, key_param="code", key_value=code
             )
-            res["productCode"] = inner.get("productCode")
+            res["productCode"] = inner["productCode"]
             return res
         return await self._save_master(
             "/product", action, payload, key_param="code", key_value=code

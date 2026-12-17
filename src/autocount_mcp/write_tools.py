@@ -161,15 +161,24 @@ def create_write_mcp_server(
         dry_run: bool = True,
         confirmation_token: str | None = None,
     ) -> dict[str, Any]:
-        """Create or edit a product. Payload format: {'product': {'productCode': '...', 'productName': '...', 'productType': 'I' (or 'S'/'N'), 'status': 'A', 'unit': 'UNIT', 'price': 50.0}}."""
+        """Create or edit a product. Payload format: {'product': {'productCode': '...' (omit to auto-generate), 'productName': '...', 'productType': 'I' (or 'S'/'N'), 'status': 'A', 'unit': 'UNIT', 'price': 50.0, 'productCategoryName': optional}}."""
+        resolved_payload = dict(payload)
+        if action == "create" and dry_run and hasattr(adapter, "_normalize_product_payload"):
+            resolved_payload = adapter._normalize_product_payload(resolved_payload)
+            if hasattr(adapter, "_resolve_new_product_code"):
+                resolved_payload["product"]["productCode"] = (
+                    await adapter._resolve_new_product_code(
+                        resolved_payload["product"].get("productCode")
+                    )
+                )
         return await _execute_guarded_write(
             guard,
             operation_id=operation_id,
             tool_name="stock_save_product",
-            payload={"action": action, "code": code, "payload": payload},
+            payload={"action": action, "code": code, "payload": resolved_payload},
             dry_run=dry_run,
             confirmation_token=confirmation_token,
-            fn=lambda: adapter.save_product(action, payload, code=code),
+            fn=lambda: adapter.save_product(action, resolved_payload, code=code),
         )
 
     @mcp.tool()

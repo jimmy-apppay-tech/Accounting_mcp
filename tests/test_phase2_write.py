@@ -390,6 +390,8 @@ def test_save_product_normalizes_and_defaults() -> None:
         posted: list[dict] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
+            if request.method == "POST" and request.url.path.endswith("/product/listing"):
+                return httpx.Response(200, json={"data": [], "totalCount": 0})
             if request.method == "POST" and request.url.path.endswith("/product"):
                 posted.append(json.loads(request.content))
                 return httpx.Response(201, json={"productCode": posted[-1]["product"]["productCode"]})
@@ -405,12 +407,12 @@ def test_save_product_normalizes_and_defaults() -> None:
         try:
             res = await adapter.save_product(
                 "create",
-                {"itemCode": "COF-02", "description": "Ipoh Coffee Beans", "price": 50.0},
+                {"description": "Ipoh Coffee Beans", "price": 50.0},
             )
             assert res["status"] == "SUCCEEDED"
-            assert res["productCode"] == "COF-02"
+            assert res["productCode"] == "ITM-0001"
             p = posted[-1]["product"]
-            assert p["productCode"] == "COF-02"
+            assert p["productCode"] == "ITM-0001"
             assert p["productName"] == "Ipoh Coffee Beans"
             assert p["productType"] == "I"
             assert p["status"] == "A"
