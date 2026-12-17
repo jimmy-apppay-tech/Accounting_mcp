@@ -1227,6 +1227,12 @@ class AutoCountCloudAdapter(AccountingAdapter):
                 ln["productCode"] = ln.pop("itemCode")
             if "productCode" not in ln and ln.get("code"):
                 ln["productCode"] = ln.pop("code")
+            if "qty" not in ln and ln.get("quantity") is not None:
+                ln["qty"] = ln.pop("quantity")
+            if "unitPrice" not in ln and ln.get("price") is not None:
+                ln["unitPrice"] = ln.pop("price")
+            if "unit" not in ln and ln.get("uom"):
+                ln["unit"] = ln.pop("uom")
             if not ln.get("accNo") and default_sales_acc:
                 ln["accNo"] = default_sales_acc
 
@@ -1264,6 +1270,12 @@ class AutoCountCloudAdapter(AccountingAdapter):
         for idx, ln in enumerate(enriched_lines, start=1):
             if not ln.get("accNo"):
                 missing.append(f"line {idx} sales account (accNo)")
+            try:
+                qty_val = float(ln.get("qty") or 0)
+            except (TypeError, ValueError):
+                qty_val = 0.0
+            if qty_val <= 0:
+                missing.append(f"line {idx} quantity > 0 (qty)")
 
         return h, enriched_lines, missing
 
