@@ -59,7 +59,9 @@ def render_invoice_pdf(
         master.get("currencyCode") or company.get("homeCurrency") or "MYR"
     )
     curr_label = "RM" if currency == "MYR" else currency
-    is_quote = title.upper() == "QUOTATION"
+    upper_title = title.upper()
+    is_quote = upper_title == "QUOTATION"
+    is_do = upper_title == "DELIVERY ORDER"
 
     pdf = FPDF()
     pdf.set_auto_page_break(auto=True, margin=15)
@@ -134,14 +136,22 @@ def render_invoice_pdf(
     your_ref = _safe_str(master.get("ref") or master.get("yourRef"))
     sales_agent = _safe_str(master.get("salesAgent"))
 
-    meta_rows = [
-        ("Your Ref.", your_ref),
-        ("From", sales_agent),
-        ("Date", doc_date),
-    ]
-    if due_date and not is_quote:
-        meta_rows.append(("Due Date", due_date))
-    meta_rows.append(("Page", "1 of 1"))
+    credit_term = _safe_str(master.get("creditTerm"))
+    if is_do:
+        meta_rows = [
+            ("Terms", credit_term),
+            ("Date", doc_date),
+            ("Page", "1 of 1"),
+        ]
+    else:
+        meta_rows = [
+            ("Your Ref.", your_ref),
+            ("From", sales_agent),
+            ("Date", doc_date),
+        ]
+        if due_date and not is_quote:
+            meta_rows.append(("Due Date", due_date))
+        meta_rows.append(("Page", "1 of 1"))
 
     pdf.set_font("Helvetica", "", 9)
     for idx, (lbl, val) in enumerate(meta_rows):
@@ -170,48 +180,91 @@ def render_invoice_pdf(
     pdf.line(10, y_tbl, 200, y_tbl)
 
     pdf.set_font("Helvetica", "B", 8.5)
-    pdf.cell(12, 6, "Item")
-    pdf.cell(82, 6, "Description")
-    pdf.cell(18, 6, "Qty", align="R")
-    pdf.cell(16, 6, "Unit", align="C")
-    pdf.cell(22, 6, f"Unit Price ({curr_label})", align="R")
-    pdf.cell(16, 6, "Disc.", align="R")
-    pdf.cell(24, 6, f"Total ({curr_label})", align="R", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    if is_do:
+        pdf.cell(16, 6, "Product")
+        pdf.cell(132, 6, "Description")
+        pdf.cell(20, 6, "Unit", align="C")
+        pdf.cell(22, 6, "Qty", align="R", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    else:
+        pdf.cell(12, 6, "Item")
+        pdf.cell(82, 6, "Description")
+        pdf.cell(18, 6, "Qty", align="R")
+        pdf.cell(16, 6, "Unit", align="C")
+        pdf.cell(22, 6, f"Unit Price ({curr_label})", align="R")
+        pdf.cell(16, 6, "Disc.", align="R")
+        pdf.cell(24, 6, f"Total ({curr_label})", align="R", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
     y_hdr_bot = pdf.get_y()
     pdf.line(10, y_hdr_bot, 200, y_hdr_bot)
     pdf.ln(1.5)
 
     pdf.set_font("Helvetica", "", 9)
+    total_qty = 0.0
     for idx, line in enumerate(details, start=1):
         desc = _safe_str(line.get("description") or line.get("itemCode") or line.get("accNo"))
         qty = _num(line.get("qty"))
+        total_qty += qty
         unit = _safe_str(line.get("unit") or "")
-        unit_price = _num(line.get("unitPrice"))
-        disc_val = _safe_str(line.get("discount") or "")
-        if disc_val in ("0", "0.0", "0.00"):
-            disc_val = ""
-        subtotal = _num(line.get("subTotal") or line.get("amount") or (qty * unit_price))
 
-        pdf.cell(12, 6, f"{idx}.")
-        pdf.cell(82, 6, desc[:46])
-        pdf.cell(18, 6, f"{qty:g}", align="R")
-        pdf.cell(16, 6, unit[:8], align="C")
-        pdf.cell(22, 6, f"{unit_price:,.2f}", align="R")
-        pdf.cell(16, 6, disc_val[:8], align="R")
-        pdf.cell(24, 6, f"{subtotal:,.2f}", align="R", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        if is_do:
+            pdf.cell(16, 6, f"{idx}.")
+            pdf.cell(132, 6, desc[:72])
+            pdf.cell(20, 6, unit[:8], align="C")
+            pdf.cell(22, 6, f"{qty:g}", align="R", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        else:
+            unit_price = _num(line.get("unitPrice"))
+            disc_val = _safe_str(line.get("discount") or "")
+            if disc_val in ("0", "0.0", "0.00"):
+                disc_val = ""
+            subtotal = _num(line.get("subTotal") or line.get("amount") or (qty * unit_price))
+
+            pdf.cell(12, 6, f"{idx}.")
+            pdf.cell(82, 6, desc[:46])
+            pdf.cell(18, 6, f"{qty:g}", align="R")
+            pdf.cell(16, 6, unit[:8], align="C")
+            pdf.cell(22, 6, f"{unit_price:,.2f}", align="R")
+            pdf.cell(16, 6, disc_val[:8], align="R")
+            pdf.cell(24, 6, f"{subtotal:,.2f}", align="R", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
     pdf.ln(4)
     y_foot_rule = pdf.get_y()
     pdf.line(10, y_foot_rule, 200, y_foot_rule)
     pdf.ln(2.5)
 
-    # Footer: Terms (left) & Boxed Total (right)
+    # Footer: Terms/Notes (left) & Boxed Total (right)
     y_foot = pdf.get_y()
-    credit_term = _safe_str(master.get("creditTerm"))
     total_ex = _num(master.get("totalExTax") or master.get("netTotal"))
     tax = _num(master.get("tax"))
     final_total = _num(master.get("finalTotal") or master.get("total"))
+
+    if is_do:
+        comp_name = _safe_str(company.get("companyName") or "Company")
+        pdf.set_xy(10, y_foot)
+        pdf.set_font("Helvetica", "", 8.5)
+        pdf.cell(90, 4.5, "Notes :")
+        pdf.set_xy(10, y_foot + 4.5)
+        pdf.multi_cell(
+            115,
+            4,
+            f"1. All cheques should be crossed and made payable to {comp_name}\n"
+            "2. Goods sold are neither returnable nor refundable. Otherwise a cancellation fee of 20% on purchase price will be imposed.",
+        )
+        pdf.set_xy(135, y_foot)
+        pdf.set_font("Helvetica", "B", 9.5)
+        pdf.cell(28, 6.5, "Total", align="R")
+        pdf.set_xy(165, y_foot)
+        pdf.cell(35, 6.5, f"{total_qty:g}  ", border=1, align="R")
+
+        pdf.set_y(max(pdf.get_y() + 18, y_foot + 34))
+        y_sig = pdf.get_y()
+        pdf.line(10, y_sig, 70, y_sig)
+        pdf.line(130, y_sig, 195, y_sig)
+        pdf.set_font("Helvetica", "B", 8.5)
+        pdf.set_xy(10, y_sig + 1)
+        pdf.cell(60, 5, "Authorised Signature", align="C")
+        pdf.set_xy(130, y_sig + 1)
+        pdf.cell(65, 5, "Recipient's Chop & Signature", align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        return bytes(pdf.output())
 
     pdf.set_font("Helvetica", "B", 8.5)
     if is_quote:

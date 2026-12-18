@@ -177,6 +177,7 @@ def create_mcp_server(adapter: AccountingAdapter) -> MCPServer:
     async def invoice_pdf(request: Request) -> Response:
         doc_no = request.query_params.get("doc_no", "").strip()
         explicit_type = request.query_params.get("type", "").strip() or None
+        doc_format = request.query_params.get("format", "standard").strip().lower()
         if not doc_no:
             return JSONResponse(
                 {"error": "Missing required query parameter: doc_no"}, status_code=400
@@ -184,6 +185,11 @@ def create_mcp_server(adapter: AccountingAdapter) -> MCPServer:
         if explicit_type and explicit_type not in ("quotation", "invoice", "credit_note"):
             return JSONResponse(
                 {"error": "type must be quotation, invoice, or credit_note"},
+                status_code=400,
+            )
+        if doc_format not in ("standard", "do"):
+            return JSONResponse(
+                {"error": "format must be standard or do"},
                 status_code=400,
             )
         company = await adapter.view_company_profile()
@@ -196,11 +202,13 @@ def create_mcp_server(adapter: AccountingAdapter) -> MCPServer:
             "invoice": "INVOICE",
             "credit_note": "CREDIT NOTE",
         }
-        pdf_bytes = render_invoice_pdf(company, doc, title=title_map[doc_type])
+        pdf_title = "DELIVERY ORDER" if doc_format == "do" else title_map[doc_type]
+        filename = f"{doc_no}-DO.pdf" if doc_format == "do" else f"{doc_no}.pdf"
+        pdf_bytes = render_invoice_pdf(company, doc, title=pdf_title)
         return Response(
             content=pdf_bytes,
             media_type="application/pdf",
-            headers={"Content-Disposition": f'attachment; filename="{doc_no}.pdf"'},
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
 
     @mcp.custom_route("/invoice/email-info", methods=["GET"])

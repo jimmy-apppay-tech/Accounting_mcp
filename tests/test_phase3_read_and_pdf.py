@@ -176,3 +176,11 @@ def test_invoice_pdf_endpoint() -> None:
         assert r_pdf.status_code == 200
         assert r_pdf.headers["content-type"] == "application/pdf"
         assert r_pdf.content.startswith(b"%PDF-")
+
+        r_do = client.get(
+            "/invoice/pdf?doc_no=I-000001&format=do",
+            headers={"Authorization": "Bearer secret-mcp-token"},
+        )
+        assert r_do.status_code == 200
+        assert r_do.headers["content-type"] == "application/pdf"
+        assert r_do.content.startswith(b"%PDF-")
