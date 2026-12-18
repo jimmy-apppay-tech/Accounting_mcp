@@ -366,21 +366,39 @@ def create_write_mcp_server(
         dry_run: bool = True,
         confirmation_token: str | None = None,
     ) -> dict[str, Any]:
-        """Create a purchase order, invoice, or return."""
+        """Create a purchase order, invoice, or return. Auto-fills creditorName, creditTerm, purchaseLocation, and line defaults from AutoCount."""
+        resolved_header = header
+        resolved_lines = lines
+        if dry_run and hasattr(adapter, "prepare_purchase_document"):
+            resolved_header, resolved_lines, missing = await adapter.prepare_purchase_document(
+                type, header, lines
+            )
+            if missing:
+                return {
+                    "status": "MISSING_FIELDS",
+                    "tool": "purchase_create_document",
+                    "missing_fields": missing,
+                    "partial_header": resolved_header,
+                    "partial_lines": resolved_lines,
+                    "message": (
+                        "Ask the user for the missing required fields before creating the document: "
+                        + ", ".join(missing)
+                    ),
+                }
         return await _execute_guarded_write(
             guard,
             operation_id=operation_id,
             tool_name="purchase_create_document",
             payload={
                 "type": type,
-                "header": header,
-                "lines": lines,
+                "header": resolved_header,
+                "lines": resolved_lines,
                 "auto_fill": auto_fill,
             },
             dry_run=dry_run,
             confirmation_token=confirmation_token,
             fn=lambda: adapter.create_purchase_document(
-                type, header, lines, auto_fill=auto_fill
+                type, resolved_header, resolved_lines, auto_fill=auto_fill
             ),
         )
 

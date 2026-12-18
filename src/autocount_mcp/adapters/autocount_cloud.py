@@ -1359,6 +1359,157 @@ class AutoCountCloudAdapter(AccountingAdapter):
 
         return h, enriched_lines, missing
 
+    async def prepare_purchase_document(
+        self,
+        doc_type: str,
+        header: dict[str, Any],
+        lines: list[dict[str, Any]],
+    ) -> tuple[dict[str, Any], list[dict[str, Any]], list[str]]:
+        """Auto-fill required purchase header/line fields from AutoCount master data and report any still-missing fields."""
+        h = dict(header)
+        if "creditorCode" not in h and h.get("supplierCode"):
+            h["creditorCode"] = h.pop("supplierCode")
+        if "creditorCode" not in h and h.get("code"):
+            h["creditorCode"] = h.pop("code")
+        h.setdefault("docDate", date.today().isoformat())
+
+        creditor_code = h.get("creditorCode")
+        supplier_not_found = False
+        if creditor_code:
+            try:
+                supp = await self.view_supplier(str(creditor_code))
+                if isinstance(supp, dict):
+                    h.setdefault("creditorName", supp.get("companyName"))
+                    if supp.get("creditTerm"):
+                        h.setdefault("creditTerm", supp["creditTerm"])
+                    if supp.get("currencyCode"):
+                        h.setdefault("currencyCode", supp["currencyCode"])
+            except AutoCountAPIError:
+                supplier_not_found = True
+
+        h.setdefault("currencyCode", "MYR")
+
+        if not h.get("purchaseLocation"):
+            try:
+                locs = await self.find_lookup_data("location", page=1, limit=50)
+                loc_rows = locs.get("data", [])
+                default_loc = next(
+                    (r.get("location") for r in loc_rows if r.get("isDefault") and r.get("location")),
+                    None,
+                )
+                if not default_loc and len(loc_rows) == 1:
+                    default_loc = loc_rows[0].get("location")
+                if default_loc:
+                    h["purchaseLocation"] = default_loc
+            except AutoCountAPIError:
+                pass
+
+        needs_acc_no = doc_type in ("invoice", "return")
+        default_purchase_acc: str | None = None
+        if needs_acc_no and any(not line.get("accNo") for line in lines):
+            try:
+                accs = await self.find_accounts(
+                    page=1,
+                    limit=10,
+                    leaf_only=True,
+                    account_types=["cost_of_goods_sold", "expenses"],
+                )
+                acc_rows = accs.get("data", [])
+                if acc_rows:
+                    default_purchase_acc = acc_rows[0].get("accNo") or acc_rows[0].get("accountNo")
+            except AutoCountAPIError:
+                pass
+
+        enriched_lines: list[dict[str, Any]] = []
+        for line in lines:
+            ln = dict(line)
+            if "productCode" not in ln and ln.get("itemCode"):
+                ln["productCode"] = ln.pop("itemCode")
+            if "productCode" not in ln and ln.get("code"):
+                ln["productCode"] = ln.pop("code")
+            if "qty" not in ln and ln.get("quantity") is not None:
+                ln["qty"] = ln.pop("quantity")
+            if "unitPrice" not in ln and ln.get("price") is not None:
+                ln["unitPrice"] = ln.pop("price")
+            if "unit" not in ln and ln.get("uom"):
+                ln["unit"] = ln.pop("uom")
+            if needs_acc_no and not ln.get("accNo") and default_purchase_acc:
+                ln["accNo"] = default_purchase_acc
+
+            p_code = ln.get("productCode")
+            if p_code:
+                prod_ok = False
+                try:
+                    prod = await self.view_product(str(p_code))
+                    p_inner = prod.get("product") if isinstance(prod.get("product"), dict) else prod
+                    if isinstance(p_inner, dict) and (p_inner.get("productCode") or p_inner.get("productName")):
+                        prod_ok = True
+                        if not ln.get("description") and p_inner.get("productName"):
+                            ln["description"] = p_inner["productName"]
+                        if not ln.get("unit") and p_inner.get("unit"):
+                            ln["unit"] = p_inner["unit"]
+                        if ln.get("unitPrice") is None and p_inner.get("price") is not None:
+                            ln["unitPrice"] = p_inner["price"]
+                except AutoCountAPIError:
+                    pass
+
+                if not prod_ok and ln.get("description"):
+                    try:
+                        found = await self.find_products(
+                            search_text=str(ln["description"]), page=1, limit=5
+                        )
+                        matches = found.get("data", [])
+                        if len(matches) == 1:
+                            m_inner = (
+                                matches[0].get("product")
+                                if isinstance(matches[0].get("product"), dict)
+                                else matches[0]
+                            )
+                            real_code = m_inner.get("productCode")
+                            if real_code:
+                                ln["productCode"] = real_code
+                                if not ln.get("unit") and m_inner.get("unit"):
+                                    ln["unit"] = m_inner["unit"]
+                                if ln.get("unitPrice") is None and m_inner.get("price") is not None:
+                                    ln["unitPrice"] = m_inner["price"]
+                                prod_ok = True
+                    except AutoCountAPIError:
+                        pass
+
+                if not prod_ok:
+                    ln["_invalid_product"] = str(p_code)
+            enriched_lines.append(ln)
+
+        missing: list[str] = []
+        if supplier_not_found:
+            missing.append(
+                f"supplier '{creditor_code}' does not exist in AutoCount yet (create the supplier first)"
+            )
+        elif not h.get("creditorCode"):
+            missing.append("supplier (creditorCode)")
+        if not h.get("creditorName"):
+            missing.append("supplier name (creditorName)")
+        if not h.get("creditTerm"):
+            missing.append("creditTerm (e.g. C.O.D.)")
+        if not h.get("purchaseLocation"):
+            missing.append("purchaseLocation (e.g. HQ)")
+        if not enriched_lines:
+            missing.append("at least 1 line item")
+        for idx, ln in enumerate(enriched_lines, start=1):
+            bad_prod = ln.pop("_invalid_product", None)
+            if bad_prod:
+                missing.append(f"line {idx} product '{bad_prod}' does not exist in AutoCount")
+            if needs_acc_no and not ln.get("accNo"):
+                missing.append(f"line {idx} purchase account (accNo)")
+            try:
+                qty_val = float(ln.get("qty") or 0)
+            except (TypeError, ValueError):
+                qty_val = 0.0
+            if qty_val <= 0:
+                missing.append(f"line {idx} quantity > 0 (qty)")
+
+        return h, enriched_lines, missing
+
     async def create_sales_document(
         self,
         doc_type: str,
@@ -1448,7 +1599,8 @@ class AutoCountCloudAdapter(AccountingAdapter):
             raise ValueError(
                 f"Unsupported purchase doc_type '{doc_type}'. Expected: order, invoice, return."
             )
-        return await self._create_document(path, header, lines, auto_fill=auto_fill)
+        h, enriched_lines, _ = await self.prepare_purchase_document(doc_type, header, lines)
+        return await self._create_document(path, h, enriched_lines, auto_fill=auto_fill)
 
     async def edit_purchase_document(
         self,
