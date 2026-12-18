@@ -1554,7 +1554,7 @@ class AutoCountCloudAdapter(AccountingAdapter):
         # Look up valid payment methods from AutoCount to match exact casing/code
         matched_method: str | None = None
         try:
-            pm_res = await self.find_lookup_data("paymentMethod", page=1, limit=50)
+            pm_res = await self.find_lookup_data("payment_method", page=1, limit=50)
             pm_rows = pm_res.get("data", [])
             for row in pm_rows:
                 pm_name = str(row.get("paymentMethod") or "").strip()
