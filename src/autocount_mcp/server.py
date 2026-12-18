@@ -145,7 +145,16 @@ def create_mcp_server(adapter: AccountingAdapter) -> MCPServer:
             }
         )
 
-    def _infer_sales_doc_type(doc_no: str, explicit_type: str | None) -> str:
+    _DOC_META: dict[str, tuple[str, str, str]] = {
+        "quotation": ("sales", "quotation", "QUOTATION"),
+        "invoice": ("sales", "invoice", "INVOICE"),
+        "credit_note": ("sales", "credit_note", "CREDIT NOTE"),
+        "purchase_order": ("purchase", "order", "PURCHASE ORDER"),
+        "purchase_invoice": ("purchase", "invoice", "PURCHASE INVOICE"),
+        "purchase_return": ("purchase", "return", "PURCHASE RETURN"),
+    }
+
+    def _infer_doc_type(doc_no: str, explicit_type: str | None) -> str:
         if explicit_type:
             return explicit_type
         upper = doc_no.upper()
@@ -153,20 +162,31 @@ def create_mcp_server(adapter: AccountingAdapter) -> MCPServer:
             return "quotation"
         if upper.startswith("CN"):
             return "credit_note"
+        if upper.startswith("PO"):
+            return "purchase_order"
+        if upper.startswith("PI"):
+            return "purchase_invoice"
+        if upper.startswith("PR"):
+            return "purchase_return"
         return "invoice"
 
-    async def _fetch_sales_doc_with_fallback(
+    async def _fetch_doc_with_fallback(
         doc_no: str, explicit_type: str | None
     ) -> tuple[str, dict[str, Any]]:
-        primary = _infer_sales_doc_type(doc_no, explicit_type)
-        candidates = [primary] if explicit_type else [
-            primary,
-            *[t for t in ("invoice", "quotation", "credit_note") if t != primary],
-        ]
+        primary = _infer_doc_type(doc_no, explicit_type)
+        candidates = (
+            [primary]
+            if explicit_type
+            else [primary, *[t for t in _DOC_META if t != primary]]
+        )
         last_exc: AutoCountAPIError | None = None
         for candidate in candidates:
+            kind, sub_type, _ = _DOC_META[candidate]
             try:
-                doc = await adapter.view_sales_document(candidate, doc_no)
+                if kind == "sales":
+                    doc = await adapter.view_sales_document(sub_type, doc_no)
+                else:
+                    doc = await adapter.view_purchase_document(sub_type, doc_no)
                 return candidate, doc
             except AutoCountAPIError as exc:
                 last_exc = exc
@@ -182,9 +202,9 @@ def create_mcp_server(adapter: AccountingAdapter) -> MCPServer:
             return JSONResponse(
                 {"error": "Missing required query parameter: doc_no"}, status_code=400
             )
-        if explicit_type and explicit_type not in ("quotation", "invoice", "credit_note"):
+        if explicit_type and explicit_type not in _DOC_META:
             return JSONResponse(
-                {"error": "type must be quotation, invoice, or credit_note"},
+                {"error": f"type must be one of: {', '.join(_DOC_META)}"},
                 status_code=400,
             )
         if doc_format not in ("standard", "do"):
@@ -194,15 +214,10 @@ def create_mcp_server(adapter: AccountingAdapter) -> MCPServer:
             )
         company = await adapter.view_company_profile()
         try:
-            doc_type, doc = await _fetch_sales_doc_with_fallback(doc_no, explicit_type)
+            doc_type, doc = await _fetch_doc_with_fallback(doc_no, explicit_type)
         except AutoCountAPIError as exc:
             return JSONResponse({"error": str(exc)}, status_code=exc.status_code)
-        title_map = {
-            "quotation": "QUOTATION",
-            "invoice": "INVOICE",
-            "credit_note": "CREDIT NOTE",
-        }
-        pdf_title = "DELIVERY ORDER" if doc_format == "do" else title_map[doc_type]
+        pdf_title = "DELIVERY ORDER" if doc_format == "do" else _DOC_META[doc_type][2]
         filename = f"{doc_no}-DO.pdf" if doc_format == "do" else f"{doc_no}.pdf"
         pdf_bytes = render_invoice_pdf(company, doc, title=pdf_title)
         return Response(
@@ -219,14 +234,14 @@ def create_mcp_server(adapter: AccountingAdapter) -> MCPServer:
             return JSONResponse(
                 {"error": "Missing required query parameter: doc_no"}, status_code=400
             )
-        if explicit_type and explicit_type not in ("quotation", "invoice", "credit_note"):
+        if explicit_type and explicit_type not in _DOC_META:
             return JSONResponse(
-                {"error": "type must be quotation, invoice, or credit_note"},
+                {"error": f"type must be one of: {', '.join(_DOC_META)}"},
                 status_code=400,
             )
         company = await adapter.view_company_profile()
         try:
-            doc_type, doc = await _fetch_sales_doc_with_fallback(doc_no, explicit_type)
+            doc_type, doc = await _fetch_doc_with_fallback(doc_no, explicit_type)
         except AutoCountAPIError as exc:
             return JSONResponse({"error": str(exc)}, status_code=exc.status_code)
         master = doc.get("master") if isinstance(doc.get("master"), dict) else doc
@@ -239,17 +254,22 @@ def create_mcp_server(adapter: AccountingAdapter) -> MCPServer:
         if not to_email and master.get("debtorCode"):
             cust = await adapter.view_customer(str(master["debtorCode"]))
             to_email = (cust.get("emailAddress") or "").strip()
+        if not to_email and master.get("creditorCode"):
+            supp = await adapter.view_supplier(str(master["creditorCode"]))
+            to_email = (supp.get("emailAddress") or "").strip()
+        party_name = (
+            master.get("debtorName")
+            or master.get("creditorName")
+            or master.get("debtorCode")
+            or master.get("creditorCode")
+            or "Partner"
+        )
         if not to_email:
             return JSONResponse(
-                {"error": f"No email address found for customer {master.get('debtorName') or master.get('debtorCode')}."},
+                {"error": f"No email address found for {party_name}."},
                 status_code=400,
             )
-        label_map = {
-            "quotation": "Quotation",
-            "invoice": "Invoice",
-            "credit_note": "Credit Note",
-        }
-        doc_label = label_map[doc_type]
+        doc_label = _DOC_META[doc_type][2].title()
         company_name = company.get("companyName") or "Our Company"
         currency = master.get("currencyCode") or company.get("homeCurrency") or "MYR"
         total = master.get("finalTotal") or master.get("total") or 0
@@ -259,10 +279,10 @@ def create_mcp_server(adapter: AccountingAdapter) -> MCPServer:
                 "doc_type": doc_type,
                 "to_email": to_email,
                 "company_name": company_name,
-                "debtor_name": master.get("debtorName") or master.get("debtorCode") or "Customer",
+                "debtor_name": party_name,
                 "subject": f"{doc_label} {doc_no} from {company_name}",
                 "html_body": (
-                    f"<p>Dear {master.get('debtorName') or 'Customer'},</p>"
+                    f"<p>Dear {party_name},</p>"
                     f"<p>Please find attached {doc_label.lower()} <b>{doc_no}</b> for <b>{currency} {float(total):,.2f}</b>.</p>"
                     f"<p>Thank you for your business.<br><b>{company_name}</b></p>"
                 ),

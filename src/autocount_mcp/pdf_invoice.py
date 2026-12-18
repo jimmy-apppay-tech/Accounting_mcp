@@ -110,9 +110,13 @@ def render_invoice_pdf(
     _draw_corner_brackets(pdf, 10, y_box, 98, box_h)
 
     debtor_name = _safe_str(
-        master.get("debtorName") or master.get("companyName") or master.get("debtorCode")
+        master.get("debtorName")
+        or master.get("creditorName")
+        or master.get("companyName")
+        or master.get("debtorCode")
+        or master.get("creditorCode")
     )
-    debtor_code = _safe_str(master.get("debtorCode"))
+    debtor_code = _safe_str(master.get("debtorCode") or master.get("creditorCode"))
     cust_label = f"{debtor_name} ({debtor_code})" if debtor_code else debtor_name
 
     pdf.set_xy(13, y_box + 2.5)
