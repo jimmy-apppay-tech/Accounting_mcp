@@ -1270,11 +1270,13 @@ class AutoCountCloudAdapter(AccountingAdapter):
                 ln["accNo"] = default_sales_acc
 
             p_code = ln.get("productCode")
-            if p_code and (not ln.get("description") or ln.get("unitPrice") is None or not ln.get("unit")):
+            if p_code:
+                prod_ok = False
                 try:
                     prod = await self.view_product(str(p_code))
                     p_inner = prod.get("product") if isinstance(prod.get("product"), dict) else prod
-                    if isinstance(p_inner, dict):
+                    if isinstance(p_inner, dict) and (p_inner.get("productCode") or p_inner.get("productName")):
+                        prod_ok = True
                         if not ln.get("description") and p_inner.get("productName"):
                             ln["description"] = p_inner["productName"]
                         if not ln.get("unit") and p_inner.get("unit"):
@@ -1283,6 +1285,32 @@ class AutoCountCloudAdapter(AccountingAdapter):
                             ln["unitPrice"] = p_inner["price"]
                 except AutoCountAPIError:
                     pass
+
+                if not prod_ok and ln.get("description"):
+                    try:
+                        found = await self.find_products(
+                            search_text=str(ln["description"]), page=1, limit=5
+                        )
+                        matches = found.get("data", [])
+                        if len(matches) == 1:
+                            m_inner = (
+                                matches[0].get("product")
+                                if isinstance(matches[0].get("product"), dict)
+                                else matches[0]
+                            )
+                            real_code = m_inner.get("productCode")
+                            if real_code:
+                                ln["productCode"] = real_code
+                                if not ln.get("unit") and m_inner.get("unit"):
+                                    ln["unit"] = m_inner["unit"]
+                                if ln.get("unitPrice") is None and m_inner.get("price") is not None:
+                                    ln["unitPrice"] = m_inner["price"]
+                                prod_ok = True
+                    except AutoCountAPIError:
+                        pass
+
+                if not prod_ok:
+                    ln["_invalid_product"] = str(p_code)
             enriched_lines.append(ln)
 
         missing: list[str] = []
@@ -1301,6 +1329,9 @@ class AutoCountCloudAdapter(AccountingAdapter):
         if not enriched_lines:
             missing.append("at least 1 line item")
         for idx, ln in enumerate(enriched_lines, start=1):
+            bad_prod = ln.pop("_invalid_product", None)
+            if bad_prod:
+                missing.append(f"line {idx} product '{bad_prod}' does not exist in AutoCount")
             if not ln.get("accNo"):
                 missing.append(f"line {idx} sales account (accNo)")
             try:
