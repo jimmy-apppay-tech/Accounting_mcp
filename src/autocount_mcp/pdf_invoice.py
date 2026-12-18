@@ -226,7 +226,11 @@ def render_invoice_pdf(
             pdf.cell(16, 6, disc_val[:8], align="R")
             pdf.cell(24, 6, f"{subtotal:,.2f}", align="R", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
-    pdf.ln(4)
+    footer_y = 225.0 if is_do else (218.0 if is_quote else 235.0)
+    if pdf.get_y() < footer_y:
+        pdf.set_y(footer_y)
+    else:
+        pdf.ln(4)
     y_foot_rule = pdf.get_y()
     pdf.line(10, y_foot_rule, 200, y_foot_rule)
     pdf.ln(2.5)
