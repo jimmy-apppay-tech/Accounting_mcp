@@ -145,21 +145,52 @@ def create_mcp_server(adapter: AccountingAdapter) -> MCPServer:
             }
         )
 
+    def _infer_sales_doc_type(doc_no: str, explicit_type: str | None) -> str:
+        if explicit_type:
+            return explicit_type
+        upper = doc_no.upper()
+        if upper.startswith("QT"):
+            return "quotation"
+        if upper.startswith("CN"):
+            return "credit_note"
+        return "invoice"
+
+    async def _fetch_sales_doc_with_fallback(
+        doc_no: str, explicit_type: str | None
+    ) -> tuple[str, dict[str, Any]]:
+        primary = _infer_sales_doc_type(doc_no, explicit_type)
+        candidates = [primary] if explicit_type else [
+            primary,
+            *[t for t in ("invoice", "quotation", "credit_note") if t != primary],
+        ]
+        last_exc: AutoCountAPIError | None = None
+        for candidate in candidates:
+            try:
+                doc = await adapter.view_sales_document(candidate, doc_no)
+                return candidate, doc
+            except AutoCountAPIError as exc:
+                last_exc = exc
+        assert last_exc is not None
+        raise last_exc
+
     @mcp.custom_route("/invoice/pdf", methods=["GET"])
     async def invoice_pdf(request: Request) -> Response:
         doc_no = request.query_params.get("doc_no", "").strip()
-        doc_type = request.query_params.get("type", "invoice").strip()
+        explicit_type = request.query_params.get("type", "").strip() or None
         if not doc_no:
             return JSONResponse(
                 {"error": "Missing required query parameter: doc_no"}, status_code=400
             )
-        if doc_type not in ("quotation", "invoice", "credit_note"):
+        if explicit_type and explicit_type not in ("quotation", "invoice", "credit_note"):
             return JSONResponse(
                 {"error": "type must be quotation, invoice, or credit_note"},
                 status_code=400,
             )
         company = await adapter.view_company_profile()
-        doc = await adapter.view_sales_document(doc_type, doc_no)
+        try:
+            doc_type, doc = await _fetch_sales_doc_with_fallback(doc_no, explicit_type)
+        except AutoCountAPIError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=exc.status_code)
         title_map = {
             "quotation": "QUOTATION",
             "invoice": "INVOICE",
@@ -175,13 +206,21 @@ def create_mcp_server(adapter: AccountingAdapter) -> MCPServer:
     @mcp.custom_route("/invoice/email-info", methods=["GET"])
     async def invoice_email_info(request: Request) -> JSONResponse:
         doc_no = request.query_params.get("doc_no", "").strip()
-        doc_type = request.query_params.get("type", "invoice").strip()
+        explicit_type = request.query_params.get("type", "").strip() or None
         if not doc_no:
             return JSONResponse(
                 {"error": "Missing required query parameter: doc_no"}, status_code=400
             )
+        if explicit_type and explicit_type not in ("quotation", "invoice", "credit_note"):
+            return JSONResponse(
+                {"error": "type must be quotation, invoice, or credit_note"},
+                status_code=400,
+            )
         company = await adapter.view_company_profile()
-        doc = await adapter.view_sales_document(doc_type, doc_no)
+        try:
+            doc_type, doc = await _fetch_sales_doc_with_fallback(doc_no, explicit_type)
+        except AutoCountAPIError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=exc.status_code)
         master = doc.get("master") if isinstance(doc.get("master"), dict) else doc
         if master.get("cancelled"):
             return JSONResponse(
@@ -197,19 +236,26 @@ def create_mcp_server(adapter: AccountingAdapter) -> MCPServer:
                 {"error": f"No email address found for customer {master.get('debtorName') or master.get('debtorCode')}."},
                 status_code=400,
             )
+        label_map = {
+            "quotation": "Quotation",
+            "invoice": "Invoice",
+            "credit_note": "Credit Note",
+        }
+        doc_label = label_map[doc_type]
         company_name = company.get("companyName") or "Our Company"
         currency = master.get("currencyCode") or company.get("homeCurrency") or "MYR"
         total = master.get("finalTotal") or master.get("total") or 0
         return JSONResponse(
             {
                 "doc_no": doc_no,
+                "doc_type": doc_type,
                 "to_email": to_email,
                 "company_name": company_name,
                 "debtor_name": master.get("debtorName") or master.get("debtorCode") or "Customer",
-                "subject": f"Invoice {doc_no} from {company_name}",
+                "subject": f"{doc_label} {doc_no} from {company_name}",
                 "html_body": (
                     f"<p>Dear {master.get('debtorName') or 'Customer'},</p>"
-                    f"<p>Please find attached invoice <b>{doc_no}</b> for <b>{currency} {float(total):,.2f}</b>.</p>"
+                    f"<p>Please find attached {doc_label.lower()} <b>{doc_no}</b> for <b>{currency} {float(total):,.2f}</b>.</p>"
                     f"<p>Thank you for your business.<br><b>{company_name}</b></p>"
                 ),
             }

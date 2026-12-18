@@ -94,7 +94,7 @@ class WriteGuard:
         payload_hash = _canonical_hash(tool_name, clean)
         expires_at = int(time.time()) + self._ttl
         token = self._sign(operation_id, payload_hash, expires_at)
-        draft_id = secrets.token_urlsafe(9)
+        draft_id = secrets.token_hex(6)
         self._drafts[draft_id] = {
             "draft_id": draft_id,
             "operation_id": operation_id,
