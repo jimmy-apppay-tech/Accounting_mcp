@@ -1520,6 +1520,10 @@ class AutoCountCloudAdapter(AccountingAdapter):
         h = dict(header)
         h.setdefault("docDate", date.today().isoformat())
         h.setdefault("currencyCode", "MYR")
+        if not h.get("currencyRate") or float(h.get("currencyRate") or 0) <= 0:
+            h["currencyRate"] = 1
+        if not h.get("toTaxCurrencyRate") or float(h.get("toTaxCurrencyRate") or 0) <= 0:
+            h["toTaxCurrencyRate"] = 1
 
         # Normalize docType: OR (Official Receipt) vs PV (Payment Voucher)
         raw_dt = str(h.get("docType") or h.get("type") or "").strip().upper()
