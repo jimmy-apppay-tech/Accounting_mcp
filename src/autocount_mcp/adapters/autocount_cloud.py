@@ -1001,12 +1001,29 @@ class AutoCountCloudAdapter(AccountingAdapter):
     async def _resolve_new_party_code(
         self, listing_path: str, prefix: str, requested: str | None
     ) -> str:
-        raw = await self._request("GET", listing_path, params={"page": 1})
-        rows, _ = _extract_list(raw)
-        existing_codes = {
-            str(row.get("accNo") or row.get("code") or "").strip().upper()
-            for row in rows
-        }
+        existing_codes: set[str] = set()
+        page = 1
+        seen_rows = 0
+        while page <= 20:
+            raw = await self._request("GET", listing_path, params={"page": page})
+            rows, total = _extract_list(raw)
+            if not rows:
+                break
+            for row in rows:
+                code_val = (
+                    row.get("accNo")
+                    or row.get("AccNo")
+                    or row.get("code")
+                    or row.get("Code")
+                    or ""
+                )
+                c = str(code_val).strip().upper()
+                if c:
+                    existing_codes.add(c)
+            seen_rows += len(rows)
+            if seen_rows >= total:
+                break
+            page += 1
         if requested and requested.strip().upper() not in existing_codes:
             return requested.strip()
         max_num = 0
@@ -1067,14 +1084,30 @@ class AutoCountCloudAdapter(AccountingAdapter):
         return res
 
     async def _resolve_new_product_code(self, requested: str | None) -> str:
-        raw = await self._request("POST", "/product/listing", json_body={"page": 1})
-        rows, _ = _extract_list(raw)
-        existing_codes = set()
-        for row in rows:
-            inner = row.get("product") if isinstance(row.get("product"), dict) else row
-            c = str(inner.get("productCode") or "").strip().upper()
-            if c:
-                existing_codes.add(c)
+        existing_codes: set[str] = set()
+        page = 1
+        seen_rows = 0
+        while page <= 20:
+            raw = await self._request("POST", "/product/listing", json_body={"page": page})
+            rows, total = _extract_list(raw)
+            if not rows:
+                break
+            for row in rows:
+                inner = row.get("product") if isinstance(row.get("product"), dict) else row
+                code_val = (
+                    inner.get("productCode")
+                    or inner.get("ProductCode")
+                    or inner.get("itemCode")
+                    or inner.get("ItemCode")
+                    or ""
+                )
+                c = str(code_val).strip().upper()
+                if c:
+                    existing_codes.add(c)
+            seen_rows += len(rows)
+            if seen_rows >= total:
+                break
+            page += 1
         if requested and requested.strip().upper() not in existing_codes:
             return requested.strip()
         max_num = 0

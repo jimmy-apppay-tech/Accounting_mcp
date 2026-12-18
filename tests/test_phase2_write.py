@@ -298,7 +298,8 @@ def test_auto_increment_customer_code() -> None:
         def handler(request: httpx.Request) -> httpx.Response:
             if request.method == "GET" and request.url.path.endswith("/debtor/listing"):
                 return httpx.Response(
-                    200, json={"data": [{"accNo": "300-M001"}], "totalCount": 1}
+                    200,
+                    json={"data": [{"accNo": "300-M001"}, {"AccNo": "300-0001"}], "totalCount": 2},
                 )
             if request.method == "POST" and request.url.path.endswith("/debtor"):
                 posted.append(json.loads(request.content))
@@ -315,7 +316,7 @@ def test_auto_increment_customer_code() -> None:
         try:
             res = await adapter.save_customer("create", {"companyName": "ABC Trading"})
             assert res["status"] == "SUCCEEDED"
-            assert posted[-1]["accNo"] == "300-0001"
+            assert posted[-1]["accNo"] == "300-0002"
             assert posted[-1]["parentAccNo"] == "300-0000"
             assert posted[-1]["creditTerm"] == "C.O.D."
         finally:
