@@ -1510,6 +1510,119 @@ class AutoCountCloudAdapter(AccountingAdapter):
 
         return h, enriched_lines, missing
 
+    async def prepare_payment_voucher(
+        self,
+        header: dict[str, Any],
+        lines: list[dict[str, Any]],
+        payment_details: list[dict[str, Any]],
+    ) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+        """Auto-fill required CashBookEntry (/payment) fields and report any missing fields."""
+        h = dict(header)
+        h.setdefault("docDate", date.today().isoformat())
+        h.setdefault("currencyCode", "MYR")
+
+        # Normalize docType: OR (Official Receipt) vs PV (Payment Voucher)
+        raw_dt = str(h.get("docType") or h.get("type") or "").strip().upper()
+        if raw_dt in ("OR", "RECEIPT", "OFFICIAL_RECEIPT", "RC"):
+            h["docType"] = "OR"
+        elif raw_dt in ("PV", "PAYMENT", "PAYMENT_VOUCHER"):
+            h["docType"] = "PV"
+        elif not raw_dt:
+            if h.get("debtorCode") or h.get("customerCode"):
+                h["docType"] = "OR"
+            elif h.get("creditorCode") or h.get("supplierCode"):
+                h["docType"] = "PV"
+            else:
+                h["docType"] = "OR"
+
+        # Normalize payment_details and infer journalType / paymentMethod
+        p_details = [dict(pd) for pd in (payment_details or [])]
+        if not p_details and h.get("paymentMethod"):
+            p_details = [{"paymentMethod": h.get("paymentMethod")}]
+
+        method_hint = str(
+            (p_details[0].get("paymentMethod") if p_details else "")
+            or h.get("journalType")
+            or h.get("paymentMethod")
+            or ""
+        ).strip()
+
+        raw_jt = str(h.get("journalType") or "").strip().upper()
+        if raw_jt not in ("BANK", "CASH"):
+            h["journalType"] = "CASH" if "CASH" in method_hint.upper() else "BANK"
+
+        # Look up valid payment methods from AutoCount to match exact casing/code
+        matched_method: str | None = None
+        try:
+            pm_res = await self.find_lookup_data("paymentMethod", page=1, limit=50)
+            pm_rows = pm_res.get("data", [])
+            for row in pm_rows:
+                pm_name = str(row.get("paymentMethod") or "").strip()
+                if not pm_name:
+                    continue
+                if method_hint and pm_name.lower() == method_hint.lower():
+                    matched_method = pm_name
+                    break
+                if not matched_method and h["journalType"] == "CASH" and "cash" in pm_name.lower():
+                    matched_method = pm_name
+                if not matched_method and h["journalType"] == "BANK" and "bank" in pm_name.lower():
+                    matched_method = pm_name
+            if not matched_method and pm_rows:
+                matched_method = str(pm_rows[0].get("paymentMethod") or "").strip() or None
+        except AutoCountAPIError:
+            pass
+
+        enriched_lines: list[dict[str, Any]] = []
+        total_amt = 0.0
+        for ln in (lines or []):
+            row = dict(ln)
+            if "accNo" not in row and row.get("debtorCode"):
+                row["accNo"] = row.pop("debtorCode")
+            if "accNo" not in row and row.get("creditorCode"):
+                row["accNo"] = row.pop("creditorCode")
+            if "amount" not in row and row.get("amt") is not None:
+                row["amount"] = row.pop("amt")
+            if "amount" not in row and row.get("paymentAmt") is not None:
+                row["amount"] = row.pop("paymentAmt")
+            try:
+                amt = float(row.get("amount") or 0)
+            except (TypeError, ValueError):
+                amt = 0.0
+            total_amt += amt
+            enriched_lines.append(row)
+
+        if not p_details:
+            p_details = [{}]
+        for pd in p_details:
+            if not pd.get("paymentMethod"):
+                pd["paymentMethod"] = matched_method or ("CASH" if h["journalType"] == "CASH" else "BANK")
+            elif matched_method and str(pd["paymentMethod"]).lower() == matched_method.lower():
+                pd["paymentMethod"] = matched_method
+            if pd.get("paymentAmt") is None and total_amt > 0:
+                pd["paymentAmt"] = total_amt
+
+        missing: list[str] = []
+        if not h.get("docType"):
+            missing.append("docType ('OR' for receipt or 'PV' for payment)")
+        if not h.get("journalType"):
+            missing.append("journalType ('CASH' or 'BANK')")
+        if not enriched_lines:
+            missing.append("at least 1 line item with accNo and amount")
+        for idx, row in enumerate(enriched_lines, start=1):
+            if not row.get("accNo"):
+                missing.append(f"line {idx} account/party code (accNo)")
+            try:
+                a_val = float(row.get("amount") or 0)
+            except (TypeError, ValueError):
+                a_val = 0.0
+            if a_val <= 0:
+                missing.append(f"line {idx} amount > 0")
+        for idx, pd in enumerate(p_details, start=1):
+            if not pd.get("paymentMethod"):
+                missing.append(f"payment detail {idx} paymentMethod (e.g. CASH or BANK)")
+
+        return h, enriched_lines, p_details, missing
+
     async def create_sales_document(
         self,
         doc_type: str,
@@ -1668,13 +1781,28 @@ class AutoCountCloudAdapter(AccountingAdapter):
         *,
         auto_fill: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        return await self._create_document(
-            "/payment",
-            header,
-            lines,
-            auto_fill=auto_fill,
-            payment_details=payment_details,
+        h, enriched_lines, enriched_pds, _ = await self.prepare_payment_voucher(
+            header, lines, payment_details
         )
+        res = await self._create_document(
+            "/payment",
+            h,
+            enriched_lines,
+            auto_fill=auto_fill,
+            payment_details=enriched_pds,
+        )
+        doc_no = (
+            (res.get("data") or {}).get("docNo")
+            or ((res.get("data") or {}).get("master") or {}).get("docNo")
+            or h.get("docNo")
+        )
+        if not doc_no and res.get("location"):
+            m = re.search(r"docNo=([^&]+)", str(res["location"]))
+            if m:
+                doc_no = m.group(1)
+        if doc_no:
+            res["docNo"] = doc_no
+        return res
 
     async def edit_payment_voucher(
         self,

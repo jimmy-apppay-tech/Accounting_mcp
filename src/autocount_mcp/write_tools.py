@@ -459,21 +459,41 @@ def create_write_mcp_server(
         dry_run: bool = True,
         confirmation_token: str | None = None,
     ) -> dict[str, Any]:
-        """Create a payment or receipt voucher."""
+        """Create a payment or receipt voucher. Auto-fills docType ('OR'/'PV'), journalType ('CASH'/'BANK'), currencyCode ('MYR'), and paymentMethod."""
+        resolved_header = header
+        resolved_lines = lines
+        resolved_pds = payment_details
+        if dry_run and hasattr(adapter, "prepare_payment_voucher"):
+            resolved_header, resolved_lines, resolved_pds, missing = (
+                await adapter.prepare_payment_voucher(header, lines, payment_details)
+            )
+            if missing:
+                return {
+                    "status": "MISSING_FIELDS",
+                    "tool": "payment_create_voucher",
+                    "missing_fields": missing,
+                    "partial_header": resolved_header,
+                    "partial_lines": resolved_lines,
+                    "partial_payment_details": resolved_pds,
+                    "message": (
+                        "Ask the user for the missing required fields before creating the voucher: "
+                        + ", ".join(missing)
+                    ),
+                }
         return await _execute_guarded_write(
             guard,
             operation_id=operation_id,
             tool_name="payment_create_voucher",
             payload={
-                "header": header,
-                "lines": lines,
-                "payment_details": payment_details,
+                "header": resolved_header,
+                "lines": resolved_lines,
+                "payment_details": resolved_pds,
                 "auto_fill": auto_fill,
             },
             dry_run=dry_run,
             confirmation_token=confirmation_token,
             fn=lambda: adapter.create_payment_voucher(
-                header, lines, payment_details, auto_fill=auto_fill
+                resolved_header, resolved_lines, resolved_pds, auto_fill=auto_fill
             ),
         )
 
