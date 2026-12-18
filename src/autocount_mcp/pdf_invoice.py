@@ -1,10 +1,11 @@
-"""Generate clean PDF invoices from AutoCount company profile and document data."""
+"""Generate AutoCount-style PDF documents from AutoCount company profile and document data."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from fpdf import FPDF
+from fpdf.enums import XPos, YPos
 
 
 def _safe_str(val: Any) -> str:
@@ -20,6 +21,31 @@ def _num(val: Any) -> float:
         return 0.0
 
 
+def _fmt_date(val: Any) -> str:
+    raw = _safe_str(val)[:10]
+    if len(raw) == 10 and raw[4] == "-" and raw[7] == "-":
+        return f"{raw[8:10]}/{raw[5:7]}/{raw[0:4]}"
+    return raw
+
+
+def _draw_corner_brackets(pdf: FPDF, x: float, y: float, w: float, h: float, arm: float = 5.0) -> None:
+    """Draw AutoCount-style open corner brackets around the customer box."""
+    pdf.set_draw_color(40, 40, 40)
+    pdf.set_line_width(0.35)
+    # Top-left
+    pdf.line(x, y, x + arm, y)
+    pdf.line(x, y, x, y + arm)
+    # Top-right
+    pdf.line(x + w - arm, y, x + w, y)
+    pdf.line(x + w, y, x + w, y + arm)
+    # Bottom-left
+    pdf.line(x, y + h, x + arm, y + h)
+    pdf.line(x, y + h - arm, x, y + h)
+    # Bottom-right
+    pdf.line(x + w - arm, y + h, x + w, y + h)
+    pdf.line(x + w, y + h - arm, x + w, y + h)
+
+
 def render_invoice_pdf(
     company: dict[str, Any],
     doc: dict[str, Any],
@@ -32,93 +58,220 @@ def render_invoice_pdf(
     currency = _safe_str(
         master.get("currencyCode") or company.get("homeCurrency") or "MYR"
     )
+    curr_label = "RM" if currency == "MYR" else currency
+    is_quote = title.upper() == "QUOTATION"
 
     pdf = FPDF()
     pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
+    pdf.set_draw_color(40, 40, 40)
 
-    # Header: Company Info
-    pdf.set_font("Helvetica", "B", 16)
-    pdf.cell(0, 8, _safe_str(company.get("companyName") or "Company"), ln=True)
-    pdf.set_font("Helvetica", "", 9)
-    for line in [
-        company.get("address"),
+    # Company Header
+    pdf.set_font("Helvetica", "B", 13)
+    pdf.cell(0, 6, _safe_str(company.get("companyName") or "Company"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.set_font("Helvetica", "", 8.5)
+    pdf.set_text_color(70, 70, 70)
+    meta_parts = [
         f"Reg No: {company['registerNo']}" if company.get("registerNo") else None,
         f"Tax No: {company['taxRegisterNo']}" if company.get("taxRegisterNo") else None,
         company.get("phone1"),
         company.get("emailAddress"),
-    ]:
-        if line:
-            pdf.cell(0, 4.5, _safe_str(line), ln=True)
+    ]
+    meta_line = "  |  ".join(_safe_str(p) for p in meta_parts if p)
+    if company.get("address"):
+        pdf.cell(0, 4, _safe_str(company.get("address")), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    if meta_line:
+        pdf.cell(0, 4, meta_line, new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
-    pdf.ln(4)
-    pdf.set_font("Helvetica", "B", 14)
-    pdf.cell(0, 8, title, ln=True)
+    pdf.set_text_color(0, 0, 0)
+    pdf.ln(2)
+    y_rule = pdf.get_y()
+    pdf.set_line_width(0.4)
+    pdf.line(10, y_rule, 200, y_rule)
+    pdf.ln(3)
 
-    # Bill To & Document Meta
-    pdf.set_font("Helvetica", "", 10)
+    # Title + Document No
     doc_no = _safe_str(master.get("docNo"))
-    doc_date = _safe_str(master.get("docDate"))[:10]
-    due_date = _safe_str(master.get("dueDate"))[:10]
+    y_title = pdf.get_y()
+    pdf.set_font("Helvetica", "B", 16)
+    pdf.set_text_color(60, 60, 60)
+    pdf.cell(0, 8, title.upper(), align="C")
+    pdf.set_xy(130, y_title + 1)
+    pdf.set_font("Helvetica", "B", 10)
+    pdf.set_text_color(0, 0, 0)
+    pdf.cell(70, 6, f"No. :  {doc_no}", align="R", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.ln(3)
+
+    # Two-Column Header: Customer Corner Box (left) & Document Meta (right)
+    y_box = pdf.get_y()
+    box_h = 28.0
+    _draw_corner_brackets(pdf, 10, y_box, 98, box_h)
+
     debtor_name = _safe_str(
         master.get("debtorName") or master.get("companyName") or master.get("debtorCode")
     )
     debtor_code = _safe_str(master.get("debtorCode"))
+    cust_label = f"{debtor_name} ({debtor_code})" if debtor_code else debtor_name
 
-    pdf.cell(110, 6, f"Bill To: {debtor_name} ({debtor_code})")
-    pdf.cell(0, 6, f"Doc No: {doc_no}", ln=True)
+    pdf.set_xy(13, y_box + 2.5)
+    pdf.set_font("Helvetica", "B", 9.5)
+    pdf.cell(92, 5, cust_label[:48], new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     if master.get("address"):
-        pdf.cell(110, 5, _safe_str(master.get("address"))[:55])
-    else:
-        pdf.cell(110, 5, "")
-    pdf.cell(0, 5, f"Date: {doc_date}", ln=True)
-    if due_date:
-        pdf.cell(110, 5, "")
-        pdf.cell(0, 5, f"Due Date: {due_date}", ln=True)
+        pdf.set_xy(13, y_box + 8)
+        pdf.set_font("Helvetica", "", 8.5)
+        pdf.multi_cell(92, 4, _safe_str(master.get("address"))[:110])
 
-    pdf.ln(5)
+    tel = _safe_str(master.get("phone1") or master.get("tel"))
+    fax = _safe_str(master.get("fax1") or master.get("fax"))
+    pdf.set_xy(13, y_box + box_h - 6)
+    pdf.set_font("Helvetica", "", 8.5)
+    pdf.cell(46, 4.5, f"Tel  : {tel}")
+    pdf.cell(46, 4.5, f"Fax : {fax}")
 
-    # Table Header
-    pdf.set_fill_color(240, 240, 240)
-    pdf.set_font("Helvetica", "B", 9)
-    pdf.cell(10, 7, "#", border=1, fill=True)
-    pdf.cell(95, 7, "Item / Description", border=1, fill=True)
-    pdf.cell(20, 7, "Qty", border=1, align="R", fill=True)
-    pdf.cell(30, 7, "Unit Price", border=1, align="R", fill=True)
-    pdf.cell(35, 7, f"Amount ({currency})", border=1, align="R", fill=True, ln=True)
+    # Right Meta Block
+    doc_date = _fmt_date(master.get("docDate"))
+    due_date = _fmt_date(master.get("dueDate"))
+    your_ref = _safe_str(master.get("ref") or master.get("yourRef"))
+    sales_agent = _safe_str(master.get("salesAgent"))
 
-    # Table Rows
+    meta_rows = [
+        ("Your Ref.", your_ref),
+        ("From", sales_agent),
+        ("Date", doc_date),
+    ]
+    if due_date and not is_quote:
+        meta_rows.append(("Due Date", due_date))
+    meta_rows.append(("Page", "1 of 1"))
+
+    pdf.set_font("Helvetica", "", 9)
+    for idx, (lbl, val) in enumerate(meta_rows):
+        ry = y_box + 1 + idx * 5.2
+        pdf.set_xy(122, ry)
+        pdf.cell(22, 5, lbl)
+        pdf.cell(5, 5, ":")
+        pdf.cell(51, 5, val[:30])
+
+    pdf.set_y(y_box + box_h + 3)
+
+    if is_quote:
+        pdf.set_font("Helvetica", "", 9)
+        pdf.cell(
+            0,
+            5,
+            "Thank you for your inquiry. We are pleased to submit our quote as follows:",
+            new_x=XPos.LMARGIN,
+            new_y=YPos.NEXT,
+        )
+        pdf.ln(1)
+
+    # Line-Items Table (AutoCount horizontal rules, clean columns)
+    y_tbl = pdf.get_y()
+    pdf.set_line_width(0.35)
+    pdf.line(10, y_tbl, 200, y_tbl)
+
+    pdf.set_font("Helvetica", "B", 8.5)
+    pdf.cell(12, 6, "Item")
+    pdf.cell(82, 6, "Description")
+    pdf.cell(18, 6, "Qty", align="R")
+    pdf.cell(16, 6, "Unit", align="C")
+    pdf.cell(22, 6, f"Unit Price ({curr_label})", align="R")
+    pdf.cell(16, 6, "Disc.", align="R")
+    pdf.cell(24, 6, f"Total ({curr_label})", align="R", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+    y_hdr_bot = pdf.get_y()
+    pdf.line(10, y_hdr_bot, 200, y_hdr_bot)
+    pdf.ln(1.5)
+
     pdf.set_font("Helvetica", "", 9)
     for idx, line in enumerate(details, start=1):
-        code = _safe_str(line.get("itemCode") or line.get("accNo"))
-        desc = _safe_str(line.get("description"))
-        label = f"{code} - {desc}".strip(" -") if code else desc
+        desc = _safe_str(line.get("description") or line.get("itemCode") or line.get("accNo"))
         qty = _num(line.get("qty"))
+        unit = _safe_str(line.get("unit") or "")
         unit_price = _num(line.get("unitPrice"))
+        disc_val = _safe_str(line.get("discount") or "")
+        if disc_val in ("0", "0.0", "0.00"):
+            disc_val = ""
         subtotal = _num(line.get("subTotal") or line.get("amount") or (qty * unit_price))
 
-        pdf.cell(10, 6.5, str(idx), border=1)
-        pdf.cell(95, 6.5, label[:52], border=1)
-        pdf.cell(20, 6.5, f"{qty:g}", border=1, align="R")
-        pdf.cell(30, 6.5, f"{unit_price:,.2f}", border=1, align="R")
-        pdf.cell(35, 6.5, f"{subtotal:,.2f}", border=1, align="R", ln=True)
+        pdf.cell(12, 6, f"{idx}.")
+        pdf.cell(82, 6, desc[:46])
+        pdf.cell(18, 6, f"{qty:g}", align="R")
+        pdf.cell(16, 6, unit[:8], align="C")
+        pdf.cell(22, 6, f"{unit_price:,.2f}", align="R")
+        pdf.cell(16, 6, disc_val[:8], align="R")
+        pdf.cell(24, 6, f"{subtotal:,.2f}", align="R", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
-    pdf.ln(3)
+    pdf.ln(4)
+    y_foot_rule = pdf.get_y()
+    pdf.line(10, y_foot_rule, 200, y_foot_rule)
+    pdf.ln(2.5)
 
-    # Totals
+    # Footer: Terms (left) & Boxed Total (right)
+    y_foot = pdf.get_y()
+    credit_term = _safe_str(master.get("creditTerm"))
     total_ex = _num(master.get("totalExTax") or master.get("netTotal"))
     tax = _num(master.get("tax"))
     final_total = _num(master.get("finalTotal") or master.get("total"))
 
-    pdf.set_font("Helvetica", "", 10)
-    if total_ex:
-        pdf.cell(155, 6, "Subtotal:", align="R")
-        pdf.cell(35, 6, f"{currency} {total_ex:,.2f}", align="R", ln=True)
+    pdf.set_font("Helvetica", "B", 8.5)
+    if is_quote:
+        pdf.set_xy(10, y_foot)
+        pdf.cell(28, 5, "Validity")
+        pdf.set_font("Helvetica", "", 8.5)
+        pdf.cell(60, 5, ":")
+        pdf.set_xy(10, y_foot + 5)
+        pdf.set_font("Helvetica", "B", 8.5)
+        pdf.cell(28, 5, "Delivery Term")
+        pdf.set_font("Helvetica", "", 8.5)
+        pdf.cell(60, 5, ":")
+        pdf.set_xy(10, y_foot + 10)
+        pdf.set_font("Helvetica", "B", 8.5)
+        pdf.cell(28, 5, "Payment Term")
+        pdf.set_font("Helvetica", "", 8.5)
+        pdf.cell(60, 5, f":  {credit_term}")
+    else:
+        pdf.set_xy(10, y_foot)
+        pdf.cell(28, 5, "Payment Term")
+        pdf.set_font("Helvetica", "", 8.5)
+        pdf.cell(60, 5, f":  {credit_term}")
+
+    # Totals on right
+    ry = y_foot
     if tax:
-        pdf.cell(155, 6, "Tax:", align="R")
-        pdf.cell(35, 6, f"{currency} {tax:,.2f}", align="R", ln=True)
-    pdf.set_font("Helvetica", "B", 11)
-    pdf.cell(155, 7, "Total:", align="R")
-    pdf.cell(35, 7, f"{currency} {final_total:,.2f}", align="R", ln=True)
+        pdf.set_xy(135, ry)
+        pdf.set_font("Helvetica", "", 9)
+        pdf.cell(30, 5, "Subtotal :", align="R")
+        pdf.cell(35, 5, f"{total_ex:,.2f}", align="R")
+        ry += 5.5
+        pdf.set_xy(135, ry)
+        pdf.cell(30, 5, "Tax :", align="R")
+        pdf.cell(35, 5, f"{tax:,.2f}", align="R")
+        ry += 6
+
+    pdf.set_xy(135, ry)
+    pdf.set_font("Helvetica", "B", 9.5)
+    pdf.cell(28, 6.5, "Total  :", align="R")
+    pdf.set_xy(165, ry)
+    pdf.cell(35, 6.5, f"{final_total:,.2f}  ", border=1, align="R")
+
+    pdf.set_y(max(y_foot + 18, ry + 12))
+
+    if is_quote:
+        pdf.set_font("Helvetica", "", 8.5)
+        pdf.multi_cell(
+            190,
+            4.2,
+            "Note : Prices are subjected to change without prior notice. We hope that our quotation is "
+            "favourable to you and looking forward to receive your valued orders in due course. Thank and regards.",
+        )
+        pdf.ln(5)
+
+    pdf.set_font("Helvetica", "", 9)
+    pdf.cell(0, 5, "Yours faithfully,", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.ln(12)
+    y_sig = pdf.get_y()
+    pdf.line(10, y_sig, 65, y_sig)
+    pdf.set_font("Helvetica", "", 8.5)
+    pdf.cell(55, 5, "Authorized Signature", align="C", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
     return bytes(pdf.output())
