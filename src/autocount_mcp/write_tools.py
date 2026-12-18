@@ -104,7 +104,18 @@ def create_write_mcp_server(
         confirmation_token: str | None = None,
     ) -> dict[str, Any]:
         """Create or edit a customer (AutoCount debtor). Required payload keys: companyName, creditTerm (valid AutoCount term like 'C.O.D.'), currencyCode ('MYR'). On create, omit accNo so the server auto-generates the next unused code."""
-        resolved_payload = dict(payload)
+        resolved_payload = (
+            adapter._normalize_party_payload(payload)
+            if hasattr(adapter, "_normalize_party_payload")
+            else dict(payload)
+        )
+        if action == "create" and dry_run and not resolved_payload.get("companyName"):
+            return {
+                "status": "MISSING_FIELDS",
+                "tool": "contact_save_customer",
+                "missing_fields": ["companyName"],
+                "message": "Ask the user for the missing required fields before creating the customer: companyName",
+            }
         if action == "create" and dry_run and hasattr(adapter, "_resolve_new_party_code"):
             resolved_payload["accNo"] = await adapter._resolve_new_party_code(
                 "/debtor/listing", "300", resolved_payload.get("accNo")
@@ -133,7 +144,18 @@ def create_write_mcp_server(
         confirmation_token: str | None = None,
     ) -> dict[str, Any]:
         """Create or edit a supplier (AutoCount creditor). Required payload keys: companyName, creditTerm, currencyCode. Optional: accNo, isActive, address, phone1, emailAddress."""
-        resolved_payload = dict(payload)
+        resolved_payload = (
+            adapter._normalize_party_payload(payload)
+            if hasattr(adapter, "_normalize_party_payload")
+            else dict(payload)
+        )
+        if action == "create" and dry_run and not resolved_payload.get("companyName"):
+            return {
+                "status": "MISSING_FIELDS",
+                "tool": "contact_save_supplier",
+                "missing_fields": ["companyName"],
+                "message": "Ask the user for the missing required fields before creating the supplier: companyName",
+            }
         if action == "create" and dry_run and hasattr(adapter, "_resolve_new_party_code"):
             resolved_payload["accNo"] = await adapter._resolve_new_party_code(
                 "/creditor/listing", "400", resolved_payload.get("accNo")

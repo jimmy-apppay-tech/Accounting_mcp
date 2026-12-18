@@ -1037,6 +1037,22 @@ class AutoCountCloudAdapter(AccountingAdapter):
             candidate = f"{prefix}-{max_num + 1:04d}"
         return candidate
 
+    def _normalize_party_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
+        out = dict(payload)
+        if not out.get("companyName"):
+            for alias in ("name", "supplierName", "customerName", "debtorName", "creditorName"):
+                if out.get(alias):
+                    out["companyName"] = out.pop(alias)
+                    break
+        if not out.get("phone1"):
+            for alias in ("phone", "tel", "telNo"):
+                if out.get(alias):
+                    out["phone1"] = out.pop(alias)
+                    break
+        if not out.get("emailAddress") and out.get("email"):
+            out["emailAddress"] = out.pop("email")
+        return out
+
     async def save_customer(
         self,
         action: str,
@@ -1044,7 +1060,7 @@ class AutoCountCloudAdapter(AccountingAdapter):
         *,
         code: str | None = None,
     ) -> dict[str, Any]:
-        enriched = dict(payload)
+        enriched = self._normalize_party_payload(payload)
         if action == "create":
             enriched["accNo"] = await self._resolve_new_party_code(
                 "/debtor/listing", "300", enriched.get("accNo")
@@ -1067,7 +1083,7 @@ class AutoCountCloudAdapter(AccountingAdapter):
         *,
         code: str | None = None,
     ) -> dict[str, Any]:
-        enriched = dict(payload)
+        enriched = self._normalize_party_payload(payload)
         if action == "create":
             enriched["accNo"] = await self._resolve_new_party_code(
                 "/creditor/listing", "400", enriched.get("accNo")
