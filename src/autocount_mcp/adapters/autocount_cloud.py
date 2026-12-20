@@ -1178,6 +1178,100 @@ class AutoCountCloudAdapter(AccountingAdapter):
             "/product", action, payload, key_param="code", key_value=code
         )
 
+    async def prepare_stock_document(
+        self,
+        doc_type: str,
+        header: dict[str, Any],
+        lines: list[dict[str, Any]],
+    ) -> tuple[dict[str, Any], list[dict[str, Any]], list[str]]:
+        """Auto-fill required stock adjustment/transfer fields and report any missing fields."""
+        h = dict(header)
+        h.setdefault("docDate", date.today().isoformat())
+        default_loc: str | None = str(h.get("location") or "").strip() or None
+        if not default_loc:
+            try:
+                locs = await self.find_lookup_data("location", page=1, limit=50)
+                loc_rows = locs.get("data", [])
+                default_loc = next(
+                    (r.get("location") for r in loc_rows if r.get("isDefault") and r.get("location")),
+                    None,
+                )
+                if not default_loc and len(loc_rows) == 1:
+                    default_loc = loc_rows[0].get("location")
+            except AutoCountAPIError:
+                pass
+
+        enriched_lines: list[dict[str, Any]] = []
+        for line in lines:
+            ln = dict(line)
+            if "stockCode" not in ln:
+                for alias in ("productCode", "itemCode", "code"):
+                    if ln.get(alias):
+                        ln["stockCode"] = ln.pop(alias)
+                        break
+            if "qty" not in ln and ln.get("quantity") is not None:
+                ln["qty"] = ln.pop("quantity")
+            if doc_type == "adjustment" and not ln.get("location") and default_loc:
+                ln["location"] = default_loc
+
+            s_code = ln.get("stockCode")
+            if s_code:
+                prod_ok = False
+                try:
+                    prod = await self.view_product(str(s_code))
+                    p_inner = prod.get("product") if isinstance(prod.get("product"), dict) else prod
+                    if isinstance(p_inner, dict) and (p_inner.get("productCode") or p_inner.get("productName")):
+                        prod_ok = True
+                        if not ln.get("description") and p_inner.get("productName"):
+                            ln["description"] = p_inner["productName"]
+                except AutoCountAPIError:
+                    pass
+                if not prod_ok and ln.get("description"):
+                    try:
+                        found = await self.find_products(
+                            search_text=str(ln["description"]), page=1, limit=5
+                        )
+                        matches = found.get("data", [])
+                        if len(matches) == 1:
+                            m_inner = (
+                                matches[0].get("product")
+                                if isinstance(matches[0].get("product"), dict)
+                                else matches[0]
+                            )
+                            real_code = m_inner.get("productCode")
+                            if real_code:
+                                ln["stockCode"] = real_code
+                                prod_ok = True
+                    except AutoCountAPIError:
+                        pass
+                if not prod_ok:
+                    ln["_invalid_product"] = str(s_code)
+            enriched_lines.append(ln)
+
+        missing: list[str] = []
+        if doc_type == "transfer":
+            if not h.get("fromLocation"):
+                missing.append("fromLocation")
+            if not h.get("toLocation"):
+                missing.append("toLocation")
+        if not enriched_lines:
+            missing.append("at least 1 line item")
+        for idx, ln in enumerate(enriched_lines, start=1):
+            bad_prod = ln.pop("_invalid_product", None)
+            if bad_prod:
+                missing.append(f"line {idx} product '{bad_prod}' does not exist in AutoCount")
+            elif not ln.get("stockCode"):
+                missing.append(f"line {idx} stockCode")
+            if doc_type == "adjustment" and not ln.get("location"):
+                missing.append(f"line {idx} location (e.g. HQ)")
+            try:
+                qty_val = float(ln.get("qty") or 0)
+            except (TypeError, ValueError):
+                qty_val = 0.0
+            if qty_val == 0:
+                missing.append(f"line {idx} non-zero quantity (qty)")
+        return h, enriched_lines, missing
+
     async def create_stock_document(
         self,
         doc_type: str,
@@ -1191,7 +1285,8 @@ class AutoCountCloudAdapter(AccountingAdapter):
             raise ValueError(
                 f"Unsupported stock doc_type '{doc_type}'. Expected: adjustment, transfer."
             )
-        return await self._create_document(path, header, lines, auto_fill=auto_fill)
+        h, enriched_lines, _ = await self.prepare_stock_document(doc_type, header, lines)
+        return await self._create_document(path, h, enriched_lines, auto_fill=auto_fill)
 
     async def edit_stock_document(
         self,
@@ -1824,6 +1919,36 @@ class AutoCountCloudAdapter(AccountingAdapter):
             payment_details=payment_details,
         )
 
+    async def prepare_journal_entry(
+        self,
+        header: dict[str, Any],
+        lines: list[dict[str, Any]],
+    ) -> tuple[dict[str, Any], list[dict[str, Any]], list[str]]:
+        """Auto-fill required JournalEntry fields and report any missing fields."""
+        h = dict(header)
+        h.setdefault("docDate", date.today().isoformat())
+        h.setdefault("currencyCode", "MYR")
+        raw_jt = str(h.get("journalType") or "").strip().upper()
+        if raw_jt not in ("BANK", "CASH"):
+            h["journalType"] = "BANK"
+
+        enriched_lines: list[dict[str, Any]] = []
+        for ln in lines:
+            row = dict(ln)
+            if "dr" not in row and row.get("debit") is not None:
+                row["dr"] = row.pop("debit")
+            if "cr" not in row and row.get("credit") is not None:
+                row["cr"] = row.pop("credit")
+            enriched_lines.append(row)
+
+        missing: list[str] = []
+        if not enriched_lines:
+            missing.append("at least 2 balanced journal lines (dr/cr)")
+        for idx, row in enumerate(enriched_lines, start=1):
+            if not row.get("accNo"):
+                missing.append(f"line {idx} account code (accNo)")
+        return h, enriched_lines, missing
+
     async def create_journal_entry(
         self,
         header: dict[str, Any],
@@ -1831,9 +1956,10 @@ class AutoCountCloudAdapter(AccountingAdapter):
         *,
         auto_fill: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        validate_journal_balanced(lines)
+        h, enriched_lines, _ = await self.prepare_journal_entry(header, lines)
+        validate_journal_balanced(enriched_lines)
         return await self._create_document(
-            "/journalentry", header, lines, auto_fill=auto_fill
+            "/journalentry", h, enriched_lines, auto_fill=auto_fill
         )
 
     async def edit_journal_entry(
@@ -1849,12 +1975,58 @@ class AutoCountCloudAdapter(AccountingAdapter):
             "/journalentry", doc_no, header_changes=header_changes, lines=lines
         )
 
+    async def prepare_settlement(
+        self,
+        header: dict[str, Any],
+        lines: list[dict[str, Any]],
+    ) -> tuple[dict[str, Any], list[dict[str, Any]], list[str]]:
+        """Auto-fill required KnockOffEntry fields and report any missing fields."""
+        h = dict(header)
+        if "accNo" not in h:
+            for alias in ("debtorCode", "creditorCode", "customerCode", "supplierCode"):
+                if h.get(alias):
+                    h["accNo"] = h.pop(alias)
+                    break
+        h.setdefault("docDate", date.today().isoformat())
+
+        enriched_lines: list[dict[str, Any]] = []
+        for ln in lines:
+            row = dict(ln)
+            if "knockOffAmount" not in row and row.get("amount") is not None:
+                row["knockOffAmount"] = row.pop("amount")
+            if not row.get("docType") and row.get("docNo"):
+                u = str(row["docNo"]).upper()
+                if u.startswith("I-") or u.startswith("IV"):
+                    row["docType"] = "IV"
+                elif u.startswith("CN"):
+                    row["docType"] = "CN"
+                elif u.startswith("OR"):
+                    row["docType"] = "OR"
+                elif u.startswith("PV"):
+                    row["docType"] = "PV"
+                elif u.startswith("PI"):
+                    row["docType"] = "PI"
+            enriched_lines.append(row)
+
+        missing: list[str] = []
+        if not h.get("accNo"):
+            missing.append("customer/supplier code (accNo)")
+        if not enriched_lines:
+            missing.append("at least 1 document line to knock off")
+        for idx, row in enumerate(enriched_lines, start=1):
+            if not row.get("docNo"):
+                missing.append(f"line {idx} docNo")
+            if not row.get("docType"):
+                missing.append(f"line {idx} docType (e.g. IV, OR, CN, PI, PV)")
+        return h, enriched_lines, missing
+
     async def create_settlement(
         self,
         header: dict[str, Any],
         lines: list[dict[str, Any]],
     ) -> dict[str, Any]:
-        return await self._create_document("/knockoffentry", header, lines)
+        h, enriched_lines, _ = await self.prepare_settlement(header, lines)
+        return await self._create_document("/knockoffentry", h, enriched_lines)
 
     async def edit_settlement(
         self,

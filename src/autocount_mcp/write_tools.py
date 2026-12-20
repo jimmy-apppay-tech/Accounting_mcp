@@ -213,21 +213,39 @@ def create_write_mcp_server(
         dry_run: bool = True,
         confirmation_token: str | None = None,
     ) -> dict[str, Any]:
-        """Create a stock adjustment or transfer."""
+        """Create a stock adjustment or transfer. Auto-fills stockCode, location, and docDate."""
+        resolved_header = header
+        resolved_lines = lines
+        if dry_run and hasattr(adapter, "prepare_stock_document"):
+            resolved_header, resolved_lines, missing = await adapter.prepare_stock_document(
+                type, header, lines
+            )
+            if missing:
+                return {
+                    "status": "MISSING_FIELDS",
+                    "tool": "stock_create_document",
+                    "missing_fields": missing,
+                    "partial_header": resolved_header,
+                    "partial_lines": resolved_lines,
+                    "message": (
+                        "Ask the user for the missing required fields before creating the stock document: "
+                        + ", ".join(missing)
+                    ),
+                }
         return await _execute_guarded_write(
             guard,
             operation_id=operation_id,
             tool_name="stock_create_document",
             payload={
                 "type": type,
-                "header": header,
-                "lines": lines,
+                "header": resolved_header,
+                "lines": resolved_lines,
                 "auto_fill": auto_fill,
             },
             dry_run=dry_run,
             confirmation_token=confirmation_token,
             fn=lambda: adapter.create_stock_document(
-                type, header, lines, auto_fill=auto_fill
+                type, resolved_header, resolved_lines, auto_fill=auto_fill
             ),
         )
 
@@ -537,16 +555,34 @@ def create_write_mcp_server(
         dry_run: bool = True,
         confirmation_token: str | None = None,
     ) -> dict[str, Any]:
-        """Create a journal entry (debits must equal credits)."""
+        """Create a journal entry (debits must equal credits). Auto-fills journalType, currencyCode, and docDate."""
+        resolved_header = header
+        resolved_lines = lines
+        if dry_run and hasattr(adapter, "prepare_journal_entry"):
+            resolved_header, resolved_lines, missing = await adapter.prepare_journal_entry(
+                header, lines
+            )
+            if missing:
+                return {
+                    "status": "MISSING_FIELDS",
+                    "tool": "ledger_create_journal_entry",
+                    "missing_fields": missing,
+                    "partial_header": resolved_header,
+                    "partial_lines": resolved_lines,
+                    "message": (
+                        "Ask the user for the missing required fields before creating the journal entry: "
+                        + ", ".join(missing)
+                    ),
+                }
         return await _execute_guarded_write(
             guard,
             operation_id=operation_id,
             tool_name="ledger_create_journal_entry",
-            payload={"header": header, "lines": lines, "auto_fill": auto_fill},
+            payload={"header": resolved_header, "lines": resolved_lines, "auto_fill": auto_fill},
             dry_run=dry_run,
             confirmation_token=confirmation_token,
             fn=lambda: adapter.create_journal_entry(
-                header, lines, auto_fill=auto_fill
+                resolved_header, resolved_lines, auto_fill=auto_fill
             ),
         )
 
@@ -584,15 +620,33 @@ def create_write_mcp_server(
         dry_run: bool = True,
         confirmation_token: str | None = None,
     ) -> dict[str, Any]:
-        """Create a knock-off settlement entry."""
+        """Create a knock-off settlement entry. Auto-fills accNo, docType, and docDate."""
+        resolved_header = header
+        resolved_lines = lines
+        if dry_run and hasattr(adapter, "prepare_settlement"):
+            resolved_header, resolved_lines, missing = await adapter.prepare_settlement(
+                header, lines
+            )
+            if missing:
+                return {
+                    "status": "MISSING_FIELDS",
+                    "tool": "ledger_create_settlement",
+                    "missing_fields": missing,
+                    "partial_header": resolved_header,
+                    "partial_lines": resolved_lines,
+                    "message": (
+                        "Ask the user for the missing required fields before creating the settlement: "
+                        + ", ".join(missing)
+                    ),
+                }
         return await _execute_guarded_write(
             guard,
             operation_id=operation_id,
             tool_name="ledger_create_settlement",
-            payload={"header": header, "lines": lines},
+            payload={"header": resolved_header, "lines": resolved_lines},
             dry_run=dry_run,
             confirmation_token=confirmation_token,
-            fn=lambda: adapter.create_settlement(header, lines),
+            fn=lambda: adapter.create_settlement(resolved_header, resolved_lines),
         )
 
     @mcp.tool()
