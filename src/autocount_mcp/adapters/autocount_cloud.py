@@ -675,7 +675,8 @@ class AutoCountCloudAdapter(AccountingAdapter):
         totals = {"total_ex_tax": 0.0, "tax": 0.0, "final_total": 0.0}
 
         for sign, rows in ((1.0, pos["data"]), (-1.0, neg["data"])):
-            for row in rows:
+            for raw_row in rows:
+                row = raw_row.get("master") if isinstance(raw_row.get("master"), dict) else raw_row
                 if row.get("cancelled"):
                     continue
                 if currency_code and row.get("currencyCode") != currency_code:
