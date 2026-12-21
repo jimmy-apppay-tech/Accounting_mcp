@@ -1,0 +1,4 @@
+.env
+xero_tokens.json
+__pycache__/
+*.pyc

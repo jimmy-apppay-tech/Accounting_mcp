@@ -21,8 +21,6 @@
     --write-fg: #92400e;
     --danger-bg: #fee2e2;
     --danger-fg: #991b1b;
-    --unsup-bg: #fce7f3;
-    --unsup-fg: #9d174d;
     --lim-bg: #ffedd5;
     --lim-fg: #9a3412;
     --alt-bg: #e0f2fe;
@@ -53,12 +51,10 @@
   .search:focus { border-color: var(--accent); }
   .pill { background: var(--card); border: 1px solid var(--border); color: var(--muted); padding: 6px 12px; border-radius: 999px; font-size: 0.8rem; cursor: pointer; }
   .pill.active { background: var(--accent-bg); border-color: var(--accent); color: #0f172a; font-weight: 600; }
-  .pill-unsup.active { background: var(--unsup-bg); border-color: #db2777; color: var(--unsup-fg); }
   /* Grid */
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; display: flex; flex-direction: column; justify-content: space-between; gap: 14px; transition: 0.15s; }
   .card:hover { background: var(--card-hover); border-color: #7dd3fc; }
-  .card.is-unsup { border-left: 4px solid #db2777; background: #fffbfd; }
   .card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
   .tool-name { font-size: 0.92rem; font-weight: 600; color: #0f172a; word-break: break-word; }
   .badges { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
@@ -70,7 +66,6 @@
   .badge-Alternative { background: var(--alt-bg); color: var(--alt-fg); }
   .badge-Limited { background: var(--lim-bg); color: var(--lim-fg); }
   .badge-Workaround { background: var(--work-bg); color: var(--work-fg); }
-  .badge-UNSUPPORTED { background: var(--unsup-bg); color: var(--unsup-fg); border: 1px solid #fbcfe8; }
   .card-desc { font-size: 0.88rem; color: var(--muted); line-height: 1.45; }
   .card-actions { display: flex; justify-content: space-between; align-items: center; padding-top: 6px; border-top: 1px solid var(--border); }
   .btn-link { background: none; border: none; color: var(--accent); font-size: 0.84rem; font-weight: 600; cursor: pointer; padding: 4px 0; }
@@ -108,7 +103,6 @@
   .spec-table th:nth-child(6) { width: 16%; }
   .spec-table th:nth-child(7) { width: 12%; }
   .spec-table th { background: #f0f9ff; color: #075985; font-weight: 600; }
-  .spec-table tr.row-unsup { background: #fffbfd; }
   .spec-table tr:last-child td { border-bottom: none; }
   .spec-table code { background: #f1f5f9; color: #0369a1; padding: 2px 5px; border-radius: 4px; font-size: 0.82em; }
   .muted { color: var(--muted); }
@@ -117,7 +111,7 @@
 </head>
 <body>
   <aside class="sidebar">
-    <div class="brand">Xero MCP<small>Shared Contract · 58 Tools</small></div>
+    <div class="brand">Xero MCP<small>49 Tools · 8 Sections</small></div>
     <div class="nav-label">Overview</div>
     <button class="nav-item" data-view="overview"><span>What It Can Do</span></button>
     <div class="nav-divider"></div>
@@ -132,7 +126,7 @@
     <div class="header-row">
       <div>
         <h1 id="view-title">All Tools</h1>
-        <div class="subtitle" id="view-subtitle">58 shared tools · 49 supported, 9 UNSUPPORTED on Xero</div>
+        <div class="subtitle" id="view-subtitle">49 supported tools across 8 sections · 9 unsupported AutoCount tools excluded</div>
       </div>
       <div class="controls" id="tool-controls">
         <div class="view-toggle">
@@ -144,7 +138,6 @@
         <button class="pill" data-access="Read">Read</button>
         <button class="pill" data-access="Write">Write</button>
         <button class="pill" data-access="Destructive">Destructive</button>
-        <button class="pill pill-unsup" id="pill-unsup" data-unsup="only">UNSUPPORTED (9)</button>
       </div>
     </div>
 
@@ -186,9 +179,16 @@
       </div>
 
       <div class="panel">
-        <h2>UNSUPPORTED Operations Contract</h2>
+        <h2>Excluded Operations &amp; UNSUPPORTED Contract</h2>
         <div class="note note-warn">
-          <strong>Never substitute transactions:</strong> Xero's standard Accounting API has no native warehouse master, stock adjustments, stock transfers, manual-journal settlements, or LHDN e-Invoice status. The adapter <strong>must</strong> return an explicit <code>UNSUPPORTED</code> error rather than creating fake invoices, bills, or journals.
+          <strong>Excluded from Xero toolset (never substitute transactions):</strong>
+          <ul style="margin:6px 0 0;padding-left:18px;">
+            <li><strong>Stock adjustments &amp; transfers (5):</strong> <code>stock_find_documents</code>, <code>stock_view_document</code>, <code>stock_create_document</code>, <code>stock_edit_document</code>, <code>stock_cancel_document</code></li>
+            <li><strong>Manual-journal settlements (1):</strong> <code>ledger_view_journal_entry_settlements</code></li>
+            <li><strong>LHDN e-Invoice (3):</strong> <code>einvoice_view_status</code>, <code>einvoice_check_readiness</code>, <code>einvoice_find_pending</code></li>
+            <li><strong>Sub-operations:</strong> <code>setup_find_lookup_data</code> with <code>type="location"</code> or <code>"sales_agent"</code>; <code>stock_check_balance</code> with a <code>location</code> filter.</li>
+          </ul>
+          If a shared router invokes any of these against Xero, the adapter <strong>must</strong> return <code>UNSUPPORTED</code> rather than creating fake invoices, bills, or journals.
         </div>
         <pre>{
   "error": {
@@ -235,16 +235,11 @@ const SECTIONS = [
   { id: "sec-purchase", title: "Purchasing" },
   { id: "sec-payment", title: "Payments" },
   { id: "sec-ledger", title: "Accounting" },
-  { id: "sec-report", title: "Reports" },
-  { id: "sec-einvoice", title: "e-Invoice" }
+  { id: "sec-report", title: "Reports" }
 ];
 
 function callJson(name, args) {
   return JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, null, 2);
-}
-
-function unsupJson(name, msg) {
-  return JSON.stringify({ error: { code: "UNSUPPORTED", provider: "xero", tool: name, message: msg } }, null, 2);
 }
 
 const TOOLS = [
@@ -255,10 +250,10 @@ const TOOLS = [
     output: "<code>company_name</code>, <code>legal_name</code>, <code>register_no</code>, <code>tax_register_no</code>, <code>home_currency</code>, <code>address</code>",
     json: callJson("setup_view_company_profile", {}) },
   { section: "sec-setup", name: "setup_find_lookup_data", access: "Read", support: "Limited",
-    what: "Lists reference data (area/department via TrackingCategories, payment_method via Bank Accounts/PaymentServices, doc_number_format via Organisation). Returns UNSUPPORTED for location (warehouses) and sales_agent.",
+    what: "Lists reference data (area/department via TrackingCategories, payment_method via Bank Accounts/PaymentServices, doc_number_format via Organisation). Rejects location and sales_agent with UNSUPPORTED.",
     api: "<code>GET /TrackingCategories</code>, <code>GET /Accounts</code>, <code>GET /PaymentServices</code>, <code>GET /Organisation</code>",
-    params: "<code>type</code>* (area, department, location [UNSUPPORTED], payment_method, sales_agent [UNSUPPORTED], doc_number_format); <code>active_only</code> <span class=\"muted\">+ list params</span>",
-    output: "<code>data[]</code> (<code>code</code>, <code>name</code>), <code>total_count</code>. Returns <code>UNSUPPORTED</code> if <code>type</code> is <code>location</code> or <code>sales_agent</code>.",
+    params: "<code>type</code>* (area, department, payment_method, doc_number_format); <code>active_only</code> <span class=\"muted\">+ list params</span>",
+    output: "<code>data[]</code> (<code>code</code>, <code>name</code>), <code>total_count</code>. Returns <code>UNSUPPORTED</code> for <code>location</code> or <code>sales_agent</code>.",
     json: callJson("setup_find_lookup_data", { type: "department", active_only: true }) },
   { section: "sec-setup", name: "setup_find_accounts", access: "Read", support: "Direct",
     what: "Searches the chart of accounts.",
@@ -319,7 +314,7 @@ const TOOLS = [
     output: "<code>status</code>, <code>code</code>",
     json: callJson("contact_save_supplier", { action: "edit", code: "S-001", phone1: "03-12345678", dry_run: true, operation_id: "op-0001" }) },
 
-  // Products and Stock (9)
+  // Products and Stock (4)
   { section: "sec-stock", name: "stock_find_products", access: "Read", support: "Direct",
     what: "Lists Xero items, optionally filtered by tracked inventory status or search text.",
     api: "<code>GET /Items</code>",
@@ -340,34 +335,9 @@ const TOOLS = [
   { section: "sec-stock", name: "stock_check_balance", access: "Read", support: "Limited",
     what: "Gets QuantityOnHand for tracked Xero items. Company-wide only — no warehouse/location split (location filter returns UNSUPPORTED).",
     api: "<code>GET /Items/{ItemID}</code>, <code>GET /Items</code>",
-    params: "<code>codes[]</code>* (max 50); <code>location</code> [UNSUPPORTED if provided]",
+    params: "<code>codes[]</code>* (max 50)",
     output: "<code>data[]</code> (<code>stock_code</code>, <code>qty</code>, <code>total_cost_pool</code>)",
     json: callJson("stock_check_balance", { codes: ["ITEM-001", "ITEM-002"] }) },
-  { section: "sec-stock", name: "stock_find_documents", access: "Read", support: "UNSUPPORTED",
-    what: "UNSUPPORTED on Xero. Xero's standard Accounting API has no stock adjustment or stock transfer documents.",
-    api: "<code>—</code>", params: "<code>type</code>* (adjustment, transfer)",
-    output: "Returns <code>UNSUPPORTED</code> error.",
-    json: unsupJson("stock_find_documents", "Xero standard Accounting API has no stock adjustment or warehouse transfer documents.") },
-  { section: "sec-stock", name: "stock_view_document", access: "Read", support: "UNSUPPORTED",
-    what: "UNSUPPORTED on Xero. No native stock adjustment or warehouse transfer document.",
-    api: "<code>—</code>", params: "<code>type</code>*, <code>doc_no</code>*",
-    output: "Returns <code>UNSUPPORTED</code> error.",
-    json: unsupJson("stock_view_document", "Xero standard Accounting API has no stock adjustment or warehouse transfer documents.") },
-  { section: "sec-stock", name: "stock_create_document", access: "Write", support: "UNSUPPORTED",
-    what: "UNSUPPORTED on Xero. Never substitute sales/purchases or manual journals to emulate stock adjustments or transfers.",
-    api: "<code>—</code>", params: "<code>type</code>*, <code>header</code>*, <code>lines</code>* <span class=\"muted\">+ write params</span>",
-    output: "Returns <code>UNSUPPORTED</code> error.",
-    json: unsupJson("stock_create_document", "Xero standard Accounting API does not support native stock adjustments or warehouse transfers. No substitute transaction was created.") },
-  { section: "sec-stock", name: "stock_edit_document", access: "Write", support: "UNSUPPORTED",
-    what: "UNSUPPORTED on Xero. No native stock adjustment or warehouse transfer document.",
-    api: "<code>—</code>", params: "<code>type</code>*, <code>doc_no</code>* <span class=\"muted\">+ write params</span>",
-    output: "Returns <code>UNSUPPORTED</code> error.",
-    json: unsupJson("stock_edit_document", "Xero standard Accounting API has no stock adjustment or warehouse transfer documents.") },
-  { section: "sec-stock", name: "stock_cancel_document", access: "Destructive", support: "UNSUPPORTED",
-    what: "UNSUPPORTED on Xero. No native stock adjustment or warehouse transfer document.",
-    api: "<code>—</code>", params: "<code>type</code>*, <code>doc_no</code>*, <code>reason</code>* <span class=\"muted\">+ destructive params</span>",
-    output: "Returns <code>UNSUPPORTED</code> error.",
-    json: unsupJson("stock_cancel_document", "Xero standard Accounting API has no stock adjustment or warehouse transfer documents.") },
 
   // Sales (7)
   { section: "sec-sales", name: "sales_find_documents", access: "Read", support: "Direct",
@@ -495,7 +465,7 @@ const TOOLS = [
     output: "<code>status</code>",
     json: callJson("payment_cancel_voucher", { doc_no: "PAY-0001", reason: "Cheque bounced", operation_id: "op-0001", confirmation_token: "<token>" }) },
 
-  // Accounting (11)
+  // Accounting (10)
   { section: "sec-ledger", name: "ledger_find_journal_entries", access: "Read", support: "Limited",
     what: "Searches Xero ManualJournals (manual journals only; system journals are separate).",
     api: "<code>GET /ManualJournals</code>",
@@ -507,11 +477,6 @@ const TOOLS = [
     api: "<code>GET /ManualJournals/{ManualJournalID}</code>", params: "<code>doc_no</code>*",
     output: "<code>header</code>, <code>lines[]</code> (<code>account_no</code>, <code>dr</code>, <code>cr</code>)",
     json: callJson("ledger_view_journal_entry", { doc_no: "MJ-0001" }) },
-  { section: "sec-ledger", name: "ledger_view_journal_entry_settlements", access: "Read", support: "UNSUPPORTED",
-    what: "UNSUPPORTED on Xero. Xero manual journals have no native knock-off or settlement equivalent.",
-    api: "<code>—</code>", params: "<code>doc_no</code>*",
-    output: "Returns <code>UNSUPPORTED</code> error.",
-    json: unsupJson("ledger_view_journal_entry_settlements", "Xero ManualJournals have no native settlement or knock-off records.") },
   { section: "sec-ledger", name: "ledger_create_journal_entry", access: "Write", support: "Limited",
     what: "Creates a ManualJournal. Debits must equal credits; reserved system accounts (AR, AP, Bank) are restricted by Xero.",
     api: "<code>POST /ManualJournals</code>",
@@ -579,27 +544,10 @@ const TOOLS = [
     api: "<code>GET /Reports/AgedReceivablesByContact</code>, <code>GET /Reports/AgedPayablesByContact</code>",
     params: "<code>party_type</code>* (customer, supplier); <code>as_of</code>*; <code>code</code>",
     output: "<code>buckets[]</code> (<code>current</code>, <code>30d</code>, <code>60d</code>, <code>90d_plus</code>), <code>total_outstanding</code>, <code>as_of</code>",
-    json: callJson("report_ageing", { party_type: "customer", as_of: "2026-12-15" }) },
-
-  // e-Invoice (3)
-  { section: "sec-einvoice", name: "einvoice_view_status", access: "Read", support: "UNSUPPORTED",
-    what: "UNSUPPORTED on Xero. Xero's standard Accounting API has no LHDN e-Invoice status or UUID fields.",
-    api: "<code>—</code>", params: "<code>type</code>*, <code>doc_no</code>*",
-    output: "Returns <code>UNSUPPORTED</code> error.",
-    json: unsupJson("einvoice_view_status", "Xero standard Accounting API does not expose LHDN MyInvois status or UUID fields.") },
-  { section: "sec-einvoice", name: "einvoice_check_readiness", access: "Read", support: "UNSUPPORTED",
-    what: "UNSUPPORTED on Xero. No LHDN classificationCode or MyInvois fields in Xero standard Accounting API.",
-    api: "<code>—</code>", params: "<code>type</code>*, <code>doc_no</code>*",
-    output: "Returns <code>UNSUPPORTED</code> error.",
-    json: unsupJson("einvoice_check_readiness", "Xero standard Accounting API does not expose LHDN MyInvois readiness fields.") },
-  { section: "sec-einvoice", name: "einvoice_find_pending", access: "Read", support: "UNSUPPORTED",
-    what: "UNSUPPORTED on Xero. No LHDN e-Invoice submission tracking in Xero standard Accounting API.",
-    api: "<code>—</code>", params: "<code>type</code>* <span class=\"muted\">+ list params</span>",
-    output: "Returns <code>UNSUPPORTED</code> error.",
-    json: unsupJson("einvoice_find_pending", "Xero standard Accounting API does not track LHDN MyInvois submissions.") }
+    json: callJson("report_ageing", { party_type: "customer", as_of: "2026-12-15" }) }
 ];
 
-let state = { view: 'all', access: 'All', unsupOnly: false, query: '', mode: 'table' };
+let state = { view: 'all', access: 'All', query: '', mode: 'table' };
 const navEl = document.getElementById('nav-sections');
 
 function renderNav() {
@@ -631,12 +579,12 @@ function render() {
 
   if (isConn) {
     document.getElementById('view-title').textContent = 'OAuth 2.0 & Design Rules';
-    document.getElementById('view-subtitle').textContent = 'MCP HTTP routes, Xero OAuth 2.0 auth, and UNSUPPORTED error contract';
+    document.getElementById('view-subtitle').textContent = 'MCP HTTP routes, Xero OAuth 2.0 auth, and excluded operations';
     return;
   }
   if (isOver) {
     document.getElementById('view-title').textContent = 'What This MCP Can Do';
-    document.getElementById('view-subtitle').textContent = '58 shared tools across 9 sections · 49 supported, 9 UNSUPPORTED on Xero';
+    document.getElementById('view-subtitle').textContent = '49 supported tools across 8 sections · 9 unsupported AutoCount tools excluded';
     document.getElementById('overview-view').innerHTML = SECTIONS.map(s => {
       const ts = TOOLS.filter(t => t.section === s.id);
       return `<div class="panel" style="margin-bottom:14px;">
@@ -646,7 +594,7 @@ function render() {
         </div>
         <table style="width:100%;border-collapse:collapse;table-layout:fixed;">
           <thead><tr><th style="width:46%;">Function</th><th style="width:30%;">Tool Name</th><th style="width:11%;">Access</th><th style="width:13%;">Xero Support</th></tr></thead>
-          <tbody>${ts.map(t => `<tr class="${t.support === 'UNSUPPORTED' ? 'row-unsup' : ''}"><td>${t.what.split('.')[0]}</td><td style="font-weight:600;color:#0f172a;">${t.name.replace(/_/g, '_<wbr>')}</td><td><span class="badge badge-${t.access}">${t.access}</span></td><td><span class="badge badge-${t.support}">${t.support}</span></td></tr>`).join('')}</tbody>
+          <tbody>${ts.map(t => `<tr><td>${t.what.split('.')[0]}</td><td style="font-weight:600;color:#0f172a;">${t.name.replace(/_/g, '_<wbr>')}</td><td><span class="badge badge-${t.access}">${t.access}</span></td><td><span class="badge badge-${t.support}">${t.support}</span></td></tr>`).join('')}</tbody>
         </table>
       </div>`;
     }).join('');
@@ -657,7 +605,6 @@ function render() {
   const list = TOOLS.filter(t =>
     (state.view === 'all' || t.section === state.view) &&
     (state.access === 'All' || t.access === state.access) &&
-    (!state.unsupOnly || t.support === 'UNSUPPORTED') &&
     (!q || t.name.toLowerCase().includes(q) || t.what.toLowerCase().includes(q))
   );
   const secTitle = state.view === 'all' ? 'All Tools' : (SECTIONS.find(s => s.id === state.view)?.title || '');
@@ -665,7 +612,7 @@ function render() {
   document.getElementById('view-subtitle').textContent = `${list.length} tools shown · click a tool to inspect Xero API mapping & JSON`;
 
   document.getElementById('grid').innerHTML = list.map(t => `
-    <div class="card ${t.support === 'UNSUPPORTED' ? 'is-unsup' : ''}">
+    <div class="card">
       <div>
         <div class="card-top">
           <div class="tool-name">${t.name}</div>
@@ -684,7 +631,7 @@ function render() {
 
   document.getElementById('table-wrap').innerHTML = `<table class="spec-table">
     <thead><tr><th>Tool Name</th><th>Access</th><th>Xero Support</th><th>What It Does</th><th>Xero API</th><th>Parameters</th><th>Output</th></tr></thead>
-    <tbody>${list.map(t => `<tr class="${t.support === 'UNSUPPORTED' ? 'row-unsup' : ''}">
+    <tbody>${list.map(t => `<tr>
       <td style="font-weight:600;color:#0f172a;cursor:pointer;" onclick="openModal('${t.name}')">${t.name.replace(/_/g, '_<wbr>')}</td>
       <td><span class="badge badge-${t.access}">${t.access}</span></td>
       <td><span class="badge badge-${t.support}">${t.support}</span></td>
@@ -739,11 +686,6 @@ document.querySelectorAll('.pill[data-access]').forEach(p => {
     render();
   };
 });
-document.getElementById('pill-unsup').onclick = (e) => {
-  state.unsupOnly = !state.unsupOnly;
-  e.target.classList.toggle('active', state.unsupOnly);
-  render();
-};
 
 render();
 </script>

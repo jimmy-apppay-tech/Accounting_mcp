@@ -1,8 +1,7 @@
 # Xero Accounting MCP Specification
 
-**58 shared tools** across **9 sections**: 35 Read, 18 Write, 5 Destructive (matching the `AutoCount_MCP_SPEC_V5.md` `section_verb_object` contract).
-Built against `AutoCount_Cloud_vs_Xero_API_Comparison.md` (104 baseline functions mapped to Xero's standard Accounting API).
-Of the 58 shared tools: **49 are supported** on Xero (`Direct`, `Alternative`, `Limited`, or `Workaround`) and **9 are `UNSUPPORTED`** (plus `UNSUPPORTED` sub-operations for warehouses/locations and sales agents). Unsupported operations **must** return an explicit `UNSUPPORTED` error from the Xero adapter — never substitute or fabricate accounting transactions.
+**49 tools** across **8 sections**: 29 Read, 16 Write, 4 Destructive (using the shared `section_verb_object` naming from `AutoCount_MCP_SPEC_V5.md`).
+Built against `AutoCount_Cloud_vs_Xero_API_Comparison.md`. The **9 tools** with no equivalent in Xero's standard Accounting API (stock adjustments/transfers, journal settlements, and LHDN e-Invoice) are **excluded** from the Xero toolset; any unsupported sub-operation (such as warehouses/`location` or `sales_agent`) **must** return an explicit `UNSUPPORTED` error rather than substituting transactions.
 
 ## 1. Endpoints
 
@@ -42,14 +41,14 @@ curl -X POST https://<host>/mcp/read \
 
 ## 3. What This MCP Can Do (Overview)
 
-Classifications follow `AutoCount_Cloud_vs_Xero_API_Comparison.md`: `Direct`, `Alternative`, `Limited`, `Workaround`, and `UNSUPPORTED`.
+Classifications follow `AutoCount_Cloud_vs_Xero_API_Comparison.md`: `Direct`, `Alternative`, `Limited`, and `Workaround`.
 
 ### Setup (6 tools)
 
 | Function | Tool Name | Access | Xero Support |
 |---|---|---|---|
 | Get company profile | `setup_view_company_profile` | Read | Direct |
-| List areas, departments, payment methods & doc formats (`location`, `sales_agent` → `UNSUPPORTED`) | `setup_find_lookup_data` | Read | Limited / Partial Unsupported |
+| List areas, departments, payment methods & doc formats (`location` & `sales_agent` excluded) | `setup_find_lookup_data` | Read | Limited |
 | Search chart of accounts | `setup_find_accounts` | Read | Direct |
 | List tax rates (mapped from tax entities) | `setup_find_tax_entities` | Read | Limited |
 | Get tax rate details | `setup_view_tax_entity` | Read | Limited |
@@ -66,7 +65,7 @@ Classifications follow `AutoCount_Cloud_vs_Xero_API_Comparison.md`: `Direct`, `A
 | Get supplier details | `contact_view_supplier` | Read | Alternative |
 | Create or edit supplier | `contact_save_supplier` | Write | Limited |
 
-### Products and Stock (9 tools)
+### Products and Stock (4 tools)
 
 | Function | Tool Name | Access | Xero Support |
 |---|---|---|---|
@@ -74,11 +73,6 @@ Classifications follow `AutoCount_Cloud_vs_Xero_API_Comparison.md`: `Direct`, `A
 | Get product details | `stock_view_product` | Read | Direct |
 | Create or edit product | `stock_save_product` | Write | Direct |
 | Get stock balance (company-wide tracked items; no warehouse split) | `stock_check_balance` | Read | Limited |
-| List stock adjustments or transfers | `stock_find_documents` | Read | **UNSUPPORTED** |
-| Get stock adjustment or transfer details | `stock_view_document` | Read | **UNSUPPORTED** |
-| Create stock adjustment or transfer | `stock_create_document` | Write | **UNSUPPORTED** |
-| Edit stock adjustment or transfer | `stock_edit_document` | Write | **UNSUPPORTED** |
-| Void stock adjustment or transfer | `stock_cancel_document` | Destructive | **UNSUPPORTED** |
 
 ### Sales (7 tools)
 
@@ -115,13 +109,12 @@ Classifications follow `AutoCount_Cloud_vs_Xero_API_Comparison.md`: `Direct`, `A
 | Edit bank transaction (payments require reverse & recreate) | `payment_edit_voucher` | Write | Workaround |
 | Delete/void payment or bank transaction | `payment_cancel_voucher` | Destructive | Limited |
 
-### Accounting (11 tools)
+### Accounting (10 tools)
 
 | Function | Tool Name | Access | Xero Support |
 |---|---|---|---|
 | List manual journal entries | `ledger_find_journal_entries` | Read | Limited |
 | Get manual journal entry details | `ledger_view_journal_entry` | Read | Limited |
-| Get journal entry settlements | `ledger_view_journal_entry_settlements` | Read | **UNSUPPORTED** |
 | Create manual journal entry | `ledger_create_journal_entry` | Write | Limited |
 | Edit manual journal entry | `ledger_edit_journal_entry` | Write | Limited |
 | Void/delete manual journal entry | `ledger_cancel_journal_entry` | Destructive | Limited |
@@ -139,14 +132,6 @@ Classifications follow `AutoCount_Cloud_vs_Xero_API_Comparison.md`: `Direct`, `A
 | Generate purchase summary report (server-computed) | `report_purchase_summary` | Read | Alternative |
 | Generate receivable/payable ageing report (native Xero Reports) | `report_ageing` | Read | Direct |
 
-### e-Invoice (3 tools)
-
-| Function | Tool Name | Access | Xero Support |
-|---|---|---|---|
-| Check LHDN e-Invoice status & UUID | `einvoice_view_status` | Read | **UNSUPPORTED** |
-| Check if a document is ready for LHDN e-Invoice submission | `einvoice_check_readiness` | Read | **UNSUPPORTED** |
-| List invoices/credit notes pending LHDN e-Invoice submission | `einvoice_find_pending` | Read | **UNSUPPORTED** |
-
 ## 4. Tools Specification
 
 `*` = required. `+ list params` = `page`, `limit` (default 20, max 50), `cursor`, `fields[]`. `+ write params` = `dry_run`, `operation_id*`, `confirmation_token`. `+ destructive params` = same as write + separate destructive permission.
@@ -156,7 +141,7 @@ Classifications follow `AutoCount_Cloud_vs_Xero_API_Comparison.md`: `Direct`, `A
 | Tool Name | Access | Xero Support | What It Does | Xero Accounting API | Parameters | Output / Notes |
 |---|---|---|---|---|---|---|
 | `setup_view_company_profile` | Read | Direct | Shows the organisation profile (name, legal name, tax/registration numbers, base currency, address). | `GET /Organisation` | none | `company_name`, `legal_name`, `register_no`, `tax_register_no`, `home_currency`, `address` |
-| `setup_find_lookup_data` | Read | Limited / Partial Unsupported | Lists reference data: `area` & `department` (via TrackingCategories), `payment_method` (Bank Accounts / PaymentServices), `doc_number_format` (Organisation invoice settings). **`location` (warehouses) and `sales_agent` return `UNSUPPORTED`.** | `GET /TrackingCategories`, `GET /Accounts`, `GET /PaymentServices`, `GET /Organisation` | `type`* (`area`, `department`, `location` [UNSUPPORTED], `payment_method`, `sales_agent` [UNSUPPORTED], `doc_number_format`); `active_only` + list params | `data[]` (`code`, `name`), `total_count`. Returns `UNSUPPORTED` error when `type` is `location` or `sales_agent`. |
+| `setup_find_lookup_data` | Read | Limited | Lists reference data: `area` & `department` (TrackingCategories), `payment_method` (Bank Accounts / PaymentServices), `doc_number_format` (Organisation invoice settings). Returns `UNSUPPORTED` if `location` or `sales_agent` is requested. | `GET /TrackingCategories`, `GET /Accounts`, `GET /PaymentServices`, `GET /Organisation` | `type`* (`area`, `department`, `payment_method`, `doc_number_format`); `active_only` + list params | `data[]` (`code`, `name`), `total_count`. Rejects `location` and `sales_agent` with `UNSUPPORTED`. |
 | `setup_find_accounts` | Read | Direct | Searches the chart of accounts. | `GET /Accounts` | `search_text`; `active_only`; `account_types[]` (mapped to Xero `Class`/`Type`); `special_account_types[]` (e.g. `BANK`) + list params | `data[]` (`account_no`, `description`, `acc_type`, `special_acc_type`), `total_count` |
 | `setup_find_tax_entities` | Read | Limited | Lists Xero tax rates (not AutoCount e-invoice tax entities with TIN/BRN). | `GET /TaxRates` | + list params | `data[]` (`tax_type`, `name`, `effective_rate`, `status`), `total_count` |
 | `setup_view_tax_entity` | Read | Limited | Gets one Xero tax rate by name or `TaxType`. | `GET /TaxRates` | `tax_entity_id`* (or `tax_type`) | `name`, `tax_type`, `effective_rate`, `tax_components[]` |
@@ -173,19 +158,14 @@ Classifications follow `AutoCount_Cloud_vs_Xero_API_Comparison.md`: `Direct`, `A
 | `contact_view_supplier` | Read | Alternative | Gets one contact by `ContactNumber` or `ContactID` (shared contact record). | `GET /Contacts/{ContactID}` | `code`* | `code`, `company_name`, `credit_term`, `currency_code`, `address` |
 | `contact_save_supplier` | Write | Limited | Creates or edits a supplier contact in Xero `Contacts` (read-modify-write for edits). Archive only; no hard delete. | `POST /Contacts`, `PUT /Contacts/{ContactID}` | `action`* (`create`, `edit`); `code` (edit only); contact payload + write params | `status`, `code` |
 
-### Products and Stock (9 tools)
+### Products and Stock (4 tools)
 
 | Tool Name | Access | Xero Support | What It Does | Xero Accounting API | Parameters | Output / Notes |
 |---|---|---|---|---|---|---|
 | `stock_find_products` | Read | Direct | Lists Xero items, optionally filtered by tracked status or search text. | `GET /Items` | `product_types[]` (tracked vs untracked); `statuses[]`; `search_text` + list params | `data[]` (`product_code`, `product_name`, `product_type`, `price`, `status`), `total_count` |
 | `stock_view_product` | Read | Direct | Gets one Xero item by `Code` or `ItemID` (no native variants/multi-packs/bundles). | `GET /Items/{ItemID}` | `code`* | `product_code`, `product_name`, `unit`, `price`, `cost`, `is_tracked` |
 | `stock_save_product` | Write | Direct | Creates or edits a Xero item (read-modify-write for edits). | `POST /Items`, `PUT /Items/{ItemID}` | `action`* (`create`, `edit`); `code` (edit only); item payload + write params | `status`, `product_code` |
-| `stock_check_balance` | Read | Limited | Gets `QuantityOnHand` for tracked Xero items. **Company-wide only — no warehouse/location split.** | `GET /Items/{ItemID}`, `GET /Items` | `codes[]`* (max 50 per call); `location` (if supplied → returns `UNSUPPORTED`) | `data[]` (`stock_code`, `qty`, `total_cost_pool`). `location` is omitted/null. |
-| `stock_find_documents` | Read | **UNSUPPORTED** | **Not supported on Xero.** Xero's standard Accounting API has no stock adjustment or stock transfer documents. | `—` | `type`* (`adjustment`, `transfer`) | Returns `UNSUPPORTED` error immediately. |
-| `stock_view_document` | Read | **UNSUPPORTED** | **Not supported on Xero.** No native stock adjustment or transfer document. | `—` | `type`*, `doc_no`* | Returns `UNSUPPORTED` error immediately. |
-| `stock_create_document` | Write | **UNSUPPORTED** | **Not supported on Xero.** Never substitute sales/purchases or manual journals to emulate stock adjustments or transfers. | `—` | `type`*, `header`*, `lines`* + write params | Returns `UNSUPPORTED` error immediately. |
-| `stock_edit_document` | Write | **UNSUPPORTED** | **Not supported on Xero.** No native stock adjustment or transfer document. | `—` | `type`*, `doc_no`* + write params | Returns `UNSUPPORTED` error immediately. |
-| `stock_cancel_document` | Destructive | **UNSUPPORTED** | **Not supported on Xero.** No native stock adjustment or transfer document. | `—` | `type`*, `doc_no`*, `reason`* + destructive params | Returns `UNSUPPORTED` error immediately. |
+| `stock_check_balance` | Read | Limited | Gets `QuantityOnHand` for tracked Xero items. **Company-wide only — no warehouse/location split.** | `GET /Items/{ItemID}`, `GET /Items` | `codes[]`* (max 50 per call) | `data[]` (`stock_code`, `qty`, `total_cost_pool`). Returns `UNSUPPORTED` if a `location` filter is requested. |
 
 ### Sales (7 tools)
 
@@ -222,13 +202,12 @@ Classifications follow `AutoCount_Cloud_vs_Xero_API_Comparison.md`: `Direct`, `A
 | `payment_edit_voucher` | Write | Workaround | Edits an unreconciled `BankTransaction`. Invoice `Payments` cannot be edited in Xero — requires delete/reverse and recreate. | `POST /BankTransactions/{BankTransactionID}` (or delete+recreate `Payments`) | `doc_no`*; `header_changes`; `lines` + write params | `status`, `header`, `lines[]` |
 | `payment_cancel_voucher` | Destructive | Limited | Deletes/voids a `Payment` or `BankTransaction`. Blocked if already bank-reconciled in Xero. | `POST /Payments/{PaymentID}`, `POST /BankTransactions/{BankTransactionID}` | `doc_no`*, `reason`* + destructive params | `status` |
 
-### Accounting (11 tools)
+### Accounting (10 tools)
 
 | Tool Name | Access | Xero Support | What It Does | Xero Accounting API | Parameters | Output / Notes |
 |---|---|---|---|---|---|---|
 | `ledger_find_journal_entries` | Read | Limited | Searches Xero `ManualJournals` (manual journals only; system journals are separate). | `GET /ManualJournals` | `date`, `modified_date`; `doc_no` + list params | `data[]` (`doc_no`, `doc_date`, `description`, `total_dr`, `total_cr`, `status`), `total_count` |
 | `ledger_view_journal_entry` | Read | Limited | Gets one `ManualJournal` with journal lines. | `GET /ManualJournals/{ManualJournalID}` | `doc_no`* | `header`, `lines[]` (`account_no`, `dr`, `cr`) |
-| `ledger_view_journal_entry_settlements` | Read | **UNSUPPORTED** | **Not supported on Xero.** Xero manual journals have no native knock-off/settlement equivalent. | `—` | `doc_no`* | Returns `UNSUPPORTED` error immediately. |
 | `ledger_create_journal_entry` | Write | Limited | Creates a `ManualJournal`. Debits must equal credits; reserved system accounts (AR, AP, Bank) are restricted by Xero. | `POST /ManualJournals` | `header`*; `lines`* + write params | `status`, `doc_no` |
 | `ledger_edit_journal_entry` | Write | Limited | Edits a `ManualJournal` by read-modify-write (restricted in locked periods or on reserved accounts). | `POST /ManualJournals/{ManualJournalID}` | `doc_no`*; `header_changes`; `lines` + write params | `status`, `header`, `lines[]` |
 | `ledger_cancel_journal_entry` | Destructive | Limited | Voids or deletes a `ManualJournal` (`VOIDED` or `DELETED` per Xero status transitions). | `POST /ManualJournals/{ManualJournalID}` | `doc_no`*, `reason`* + destructive params | `status` |
@@ -246,25 +225,17 @@ Classifications follow `AutoCount_Cloud_vs_Xero_API_Comparison.md`: `Direct`, `A
 | `report_purchase_summary` | Read | Alternative | Server-computed purchase summary from Xero `ACCPAY` bills and `ACCPAYCREDIT` credit notes. | *Server-computed* (`GET /Invoices`, `GET /CreditNotes`) | `date_from`*, `date_to`*; `group_by` (`period`, `supplier`, `product`); `currency_code` | `totals` (`total_ex_tax`, `tax`, `final_total`), `rows[]`, `as_of` |
 | `report_ageing` | Read | Direct | Native Xero Aged Receivables or Aged Payables report by contact. | `GET /Reports/AgedReceivablesByContact`, `GET /Reports/AgedPayablesByContact` | `party_type`* (`customer`, `supplier`); `as_of`*; `code` (optional contact filter) | `buckets[]` (`current`, `30d`, `60d`, `90d_plus`), `total_outstanding`, `as_of` |
 
-### e-Invoice (3 tools)
-
-| Tool Name | Access | Xero Support | What It Does | Xero Accounting API | Parameters | Output / Notes |
-|---|---|---|---|---|---|---|
-| `einvoice_view_status` | Read | **UNSUPPORTED** | **Not supported on Xero.** Xero's standard Accounting API has no LHDN e-Invoice status or UUID fields. | `—` | `type`*, `doc_no`* | Returns `UNSUPPORTED` error immediately. |
-| `einvoice_check_readiness` | Read | **UNSUPPORTED** | **Not supported on Xero.** No LHDN `classificationCode` or MyInvois fields in Xero standard Accounting API. | `—` | `type`*, `doc_no`* | Returns `UNSUPPORTED` error immediately. |
-| `einvoice_find_pending` | Read | **UNSUPPORTED** | **Not supported on Xero.** No LHDN e-Invoice submission tracking in Xero standard Accounting API. | `—` | `type`* + list params | Returns `UNSUPPORTED` error immediately. |
-
 ## 5. Xero Adapter Design Rules
 
-### 5.1 Explicit `UNSUPPORTED` Contract (Never Substitute Transactions)
-- The Xero adapter **must** maintain a provider capability registry and return an explicit `UNSUPPORTED` error for any unsupported tool or sub-operation rather than silently substituting a different accounting transaction.
-- **Full `UNSUPPORTED` tools (9):**
-  - `stock_find_documents`, `stock_view_document`, `stock_create_document`, `stock_edit_document`, `stock_cancel_document` (Xero has no stock adjustment or warehouse transfer documents).
-  - `ledger_view_journal_entry_settlements` (Xero manual journals have no settlement/knock-off records).
-  - `einvoice_view_status`, `einvoice_check_readiness`, `einvoice_find_pending` (Xero's standard Accounting API has no LHDN MyInvois fields).
-- **Partial `UNSUPPORTED` sub-operations:**
-  - `setup_find_lookup_data` with `type="location"` (no native warehouse master in Xero) or `type="sales_agent"` (no native sales-agent master in Xero).
-  - `stock_check_balance` when a `location`/warehouse filter is requested (Xero `Items.QuantityOnHand` is company-wide only).
+### 5.1 Excluded Tools & `UNSUPPORTED` Contract (Never Substitute Transactions)
+The following AutoCount V5 tools are **omitted from the Xero MCP toolset** because Xero's standard Accounting API has no equivalent native operation. If a shared multi-provider router invokes any of them (or an unsupported sub-operation) against a Xero tenant, the adapter **must** return `UNSUPPORTED` rather than substituting another transaction:
+- **Excluded tools (9):**
+  - Stock adjustments & transfers (5): `stock_find_documents`, `stock_view_document`, `stock_create_document`, `stock_edit_document`, `stock_cancel_document`
+  - Manual-journal settlements (1): `ledger_view_journal_entry_settlements`
+  - LHDN e-Invoice (3): `einvoice_view_status`, `einvoice_check_readiness`, `einvoice_find_pending`
+- **Excluded sub-operations on supported tools:**
+  - `setup_find_lookup_data` with `type="location"` (warehouses) or `type="sales_agent"`
+  - `stock_check_balance` with a `location`/warehouse filter (Xero `Items.QuantityOnHand` is company-wide only)
 - **Never fabricate transactions:** Changing stock quantity by creating fake sales invoices, purchase bills, or manual journals is strictly forbidden because it corrupts accounting balances.
 - **Standard `UNSUPPORTED` error payload:**
   ```json
@@ -295,4 +266,4 @@ Classifications follow `AutoCount_Cloud_vs_Xero_API_Comparison.md`: `Direct`, `A
 - **Updates via `POST`:** Xero updates existing Quotes, Invoices, CreditNotes, PurchaseOrders, and ManualJournals via `POST /{Resource}/{ID}` (using server-side read-modify-write and `UpdatedDateUTC` optimistic concurrency checks).
 - **Allocations & Payments:** Xero `Payments` and `CreditNote`/`Prepayment`/`Overpayment` allocations cannot be edited in place; `payment_edit_voucher` (for Payments) and `ledger_edit_settlement` must reverse/delete and recreate when not reconciled.
 - **Purchase Returns:** Mapped to supplier `CreditNotes` (`ACCPAYCREDIT`), which represent financial credit only with no physical return/warehouse workflow.
-- **Additional Xero Capabilities (future scope):** Xero natively exposes `Reports` (P&L, Balance Sheet, Trial Balance), `BankTransfers`, `RepeatingInvoices`, document PDFs (`Accept: application/pdf`), `Attachments`, and `Journals` (full GL journals, subject to developer tier). These are outside the shared 58-tool baseline and can be added as Xero-enabled extensions if needed.
+- **Additional Xero Capabilities (future scope):** Xero natively exposes `Reports` (P&L, Balance Sheet, Trial Balance), `BankTransfers`, `RepeatingInvoices`, document PDFs (`Accept: application/pdf`), `Attachments`, and `Journals` (full GL journals, subject to developer tier). These are outside the shared baseline and can be added as Xero-specific extensions if needed.

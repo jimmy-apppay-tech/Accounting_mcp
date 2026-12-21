@@ -11,5 +11,9 @@ __pycache__/
 venv/
 .pytest_cache/
 
-# Probe outputs
+# Probe outputs & tokens
 probe_report.json
+xero_tokens.json
+
+# Node
+node_modules/

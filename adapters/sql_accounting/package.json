@@ -1,0 +1,14 @@
+{
+  "name": "sql-mcp-server",
+  "version": "0.1.0",
+  "description": "SQL Accounting MCP Server (core_read pack + AWSv4)",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
