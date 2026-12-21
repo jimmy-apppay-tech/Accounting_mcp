@@ -823,9 +823,10 @@ def create_app(
     try:
         import sys
         from pathlib import Path
-        _repo_root = str(Path(__file__).resolve().parents[4])
-        if _repo_root not in sys.path:
-            sys.path.insert(0, _repo_root)
+        _p = Path(__file__).resolve()
+        _root = next((p for p in _p.parents if (p / "core" / "gateway.py").exists()), None)
+        if _root and str(_root) not in sys.path:
+            sys.path.insert(0, str(_root))
         from core.gateway import XeroGatewayMiddleware
         app.add_middleware(XeroGatewayMiddleware)
     except ImportError:
