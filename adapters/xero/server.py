@@ -6,6 +6,7 @@ import os
 from typing import Any
 
 from tools_read import EXCLUDED_TOOLS, READ_TOOLS, UnsupportedError
+from tools_write import WRITE_TOOLS
 from xero_client import XeroClient
 
 HOST = os.getenv("MCP_HOST", "0.0.0.0")
@@ -31,9 +32,10 @@ class MCPHandler(http.server.BaseHTTPRequestHandler):
         _json_response(self, 404, {"error": "Not found"})
 
     def do_POST(self) -> None:
-        if self.path != "/mcp/read":
+        if self.path not in ("/mcp/read", "/mcp/write"):
             _json_response(self, 404, {"error": "Not found"})
             return
+        tool_map = READ_TOOLS if self.path == "/mcp/read" else WRITE_TOOLS
 
         length = int(self.headers.get("Content-Length", "0"))
         raw = self.rfile.read(length)
@@ -60,7 +62,7 @@ class MCPHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if method == "tools/list":
-            tools = [{"name": name, "description": f"Xero MCP Read tool: {name}", "inputSchema": {"type": "object"}} for name in READ_TOOLS]
+            tools = [{"name": name, "description": f"Xero MCP tool: {name}", "inputSchema": {"type": "object"}} for name in tool_map]
             _json_response(self, 200, {"jsonrpc": "2.0", "id": req_id, "result": {"tools": tools}})
             return
 
@@ -86,7 +88,7 @@ class MCPHandler(http.server.BaseHTTPRequestHandler):
                 })
                 return
 
-            fn = READ_TOOLS.get(name)
+            fn = tool_map.get(name)
             if not fn:
                 _json_response(self, 200, {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Unknown tool: {name}"}})
                 return

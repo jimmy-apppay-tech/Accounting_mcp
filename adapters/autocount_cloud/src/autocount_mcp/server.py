@@ -820,6 +820,13 @@ def create_app(
         Route("/drafts/{draft_id}/cancel", cancel_draft, methods=["POST"]),
     ]
     app = Starlette(routes=routes, lifespan=_lifespan)
+    import sys
+    from pathlib import Path
+    _repo_root = str(Path(__file__).resolve().parents[4])
+    if _repo_root not in sys.path:
+        sys.path.insert(0, _repo_root)
+    from core.gateway import XeroGatewayMiddleware
+    app.add_middleware(XeroGatewayMiddleware)
     app.add_middleware(SSEProxyFlushMiddleware)
     app.add_middleware(
         MCPAuthMiddleware,
