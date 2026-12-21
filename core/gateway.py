@@ -42,14 +42,17 @@ class XeroGatewayMiddleware:
             return
 
         path = scope.get("path", "")
-        if path not in ("/mcp/read", "/mcp/write"):
+        is_xero_path = path in ("/xero/mcp/read", "/xero/mcp/write")
+        if path not in ("/mcp/read", "/mcp/write") and not is_xero_path:
             await self.app(scope, receive, send)
             return
 
         headers = {k.decode("latin1").lower(): v.decode("latin1") for k, v in scope.get("headers", [])}
-        if not _is_xero_tenant(headers.get("x-company-id")):
+        if not is_xero_path and not _is_xero_tenant(headers.get("x-company-id")):
             await self.app(scope, receive, send)
             return
+
+        normalized_path = path.replace("/xero", "", 1) if is_xero_path else path
 
         body = b""
         while True:
@@ -58,7 +61,7 @@ class XeroGatewayMiddleware:
             if not msg.get("more_body"):
                 break
 
-        resp = self._handle_jsonrpc(path, body)
+        resp = self._handle_jsonrpc(normalized_path, body)
         raw = json.dumps(resp).encode("utf-8")
         await send({
             "type": "http.response.start",
