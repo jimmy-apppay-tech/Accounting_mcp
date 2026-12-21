@@ -1627,9 +1627,10 @@ class AutoCountCloudAdapter(AccountingAdapter):
         elif raw_dt in ("PV", "PAYMENT", "PAYMENT_VOUCHER"):
             h["docType"] = "PV"
         elif not raw_dt:
-            if h.get("debtorCode") or h.get("customerCode"):
+            line_accs = [str(ln.get("accNo") or ln.get("creditorCode") or "").strip() for ln in (lines or [])]
+            if h.get("debtorCode") or h.get("customerCode") or any(a.startswith("300-") for a in line_accs):
                 h["docType"] = "OR"
-            elif h.get("creditorCode") or h.get("supplierCode"):
+            elif h.get("creditorCode") or h.get("supplierCode") or any(a.startswith("400-") for a in line_accs):
                 h["docType"] = "PV"
             else:
                 h["docType"] = "OR"
@@ -1989,13 +1990,44 @@ class AutoCountCloudAdapter(AccountingAdapter):
                     break
         h.setdefault("docDate", date.today().isoformat())
 
+        doc_type_aliases = {
+            "IV": "IV",
+            "INVOICE": "IV",
+            "SALES_INVOICE": "IV",
+            "SALES INVOICE": "IV",
+            "CN": "CN",
+            "CREDIT_NOTE": "CN",
+            "CREDIT NOTE": "CN",
+            "CREDITNOTE": "CN",
+            "OR": "OR",
+            "RECEIPT": "OR",
+            "OFFICIAL_RECEIPT": "OR",
+            "OFFICIAL RECEIPT": "OR",
+            "RC": "OR",
+            "PV": "PV",
+            "PAYMENT": "PV",
+            "PAYMENT_VOUCHER": "PV",
+            "PAYMENT VOUCHER": "PV",
+            "PI": "PI",
+            "PURCHASE_INVOICE": "PI",
+            "PURCHASE INVOICE": "PI",
+            "PR": "PR",
+            "PURCHASE_RETURN": "PR",
+            "PURCHASE RETURN": "PR",
+            "JE": "JE",
+            "JOURNAL": "JE",
+            "JOURNAL_ENTRY": "JE",
+        }
         enriched_lines: list[dict[str, Any]] = []
         for ln in lines:
             row = dict(ln)
             if "knockOffAmount" not in row and row.get("amount") is not None:
                 row["knockOffAmount"] = row.pop("amount")
-            if not row.get("docType") and row.get("docNo"):
-                u = str(row["docNo"]).upper()
+            raw_dt = str(row.get("docType") or "").strip().upper()
+            if raw_dt in doc_type_aliases:
+                row["docType"] = doc_type_aliases[raw_dt]
+            elif row.get("docNo"):
+                u = str(row["docNo"]).strip().upper()
                 if u.startswith("I-") or u.startswith("IV"):
                     row["docType"] = "IV"
                 elif u.startswith("CN"):
@@ -2006,6 +2038,10 @@ class AutoCountCloudAdapter(AccountingAdapter):
                     row["docType"] = "PV"
                 elif u.startswith("PI"):
                     row["docType"] = "PI"
+                elif u.startswith("PR"):
+                    row["docType"] = "PR"
+                elif u.startswith("JE"):
+                    row["docType"] = "JE"
             enriched_lines.append(row)
 
         missing: list[str] = []
