@@ -18,6 +18,8 @@ from autocount_mcp.config import Settings
 from autocount_mcp.server import create_app, create_mcp_server
 
 EXPECTED_TOOLS = {
+    "setup_get_schema",
+    "audit_get_log",
     "setup_view_company_profile",
     "setup_find_lookup_data",
     "setup_find_accounts",

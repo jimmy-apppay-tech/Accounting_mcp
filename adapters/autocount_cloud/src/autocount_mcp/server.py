@@ -16,6 +16,7 @@ from starlette.routing import Route
 
 from .adapters.autocount_cloud import AutoCountAPIError, AutoCountCloudAdapter
 from .adapters.base import AccountingAdapter
+from .audit import AuditLogger
 from .config import Settings
 from .destructive_tools import create_destructive_mcp_server
 from .pdf_invoice import render_invoice_pdf
@@ -121,7 +122,10 @@ class SSEProxyFlushMiddleware:
         await self.app(scope, receive, _send)
 
 
-def create_mcp_server(adapter: AccountingAdapter) -> MCPServer:
+def create_mcp_server(
+    adapter: AccountingAdapter,
+    audit_logger: AuditLogger | None = None,
+) -> MCPServer:
     """Create and register the 15 Phase 1 read-only tools on MCPServer."""
     mcp = MCPServer(
         "autocount-read",
@@ -716,6 +720,36 @@ def create_mcp_server(adapter: AccountingAdapter) -> MCPServer:
             fields=fields,
         )
 
+    @mcp.tool()
+    async def setup_get_schema(
+        entity: Literal["sales", "purchase", "payment", "stock", "all"] = "all",
+    ) -> dict[str, Any]:
+        """Get live valid AutoCount lookup values (locations, payment methods, accounts) in one call."""
+        result: dict[str, Any] = {"entity": entity}
+        if entity in ("sales", "purchase", "stock", "all"):
+            result["locations"] = await adapter.find_lookup_data("location", page=1, limit=50)
+        if entity in ("payment", "all"):
+            result["payment_methods"] = await adapter.find_lookup_data("payment_method", page=1, limit=50)
+        if entity in ("sales", "all"):
+            result["sales_accounts"] = await adapter.find_accounts(page=1, limit=10, leaf_only=True, account_types=["sales"])
+        if entity in ("purchase", "all"):
+            result["purchase_accounts"] = await adapter.find_accounts(page=1, limit=10, leaf_only=True, account_types=["cost_of_goods_sold", "expenses"])
+        if entity in ("payment", "all"):
+            result["cash_bank_accounts"] = await adapter.find_accounts(page=1, limit=10, leaf_only=True, account_types=["cash", "bank"])
+        return result
+
+    @mcp.tool()
+    async def audit_get_log(
+        limit: int = 20,
+        since: str | None = None,
+        tool_name: str | None = None,
+    ) -> dict[str, Any]:
+        """Inspect recent MCP write, void, and approval audit log entries."""
+        if not audit_logger:
+            return {"entries": [], "count": 0}
+        entries = audit_logger.query(limit=limit, since=since, tool_name=tool_name)
+        return {"entries": entries, "count": len(entries)}
+
     return mcp
 
 
@@ -731,7 +765,8 @@ def create_app(
         api_key=cfg.autocount_api_key,
         account_book_id=cfg.autocount_account_book_id,
     )
-    read_mcp = create_mcp_server(resolved_adapter)
+    audit_logger = AuditLogger()
+    read_mcp = create_mcp_server(resolved_adapter, audit_logger=audit_logger)
     write_guard = WriteGuard(secret_key=cfg.mcp_api_key)
     write_mcp = create_write_mcp_server(resolved_adapter, write_guard)
     destructive_mcp = create_destructive_mcp_server(resolved_adapter, write_guard)
@@ -794,19 +829,37 @@ def create_app(
         draft_id = request.path_params["draft_id"]
         try:
             res = await execute_draft(resolved_adapter, write_guard, draft_id)
+            audit_logger.record(
+                tool_name=str(res.get("tool") or "approve_draft"),
+                mode="write",
+                outcome="success",
+                doc_no=res.get("docNo"),
+                draft_id=draft_id,
+                details={"status": res.get("status")},
+            )
             return JSONResponse(res)
         except ValueError as exc:
+            audit_logger.record(tool_name="approve_draft", mode="write", outcome="error", draft_id=draft_id, details={"error": str(exc)})
             return JSONResponse({"status": "ERROR", "error": str(exc)}, status_code=400)
         except AutoCountAPIError as exc:
+            audit_logger.record(tool_name="approve_draft", mode="write", outcome="error", draft_id=draft_id, details={"error": str(exc)})
             return JSONResponse(
                 {"status": "ERROR", "error": str(exc)}, status_code=exc.status_code
             )
         except RuntimeError as exc:
+            audit_logger.record(tool_name="approve_draft", mode="write", outcome="error", draft_id=draft_id, details={"error": str(exc)})
             return JSONResponse({"status": "ERROR", "error": str(exc)}, status_code=409)
 
     async def cancel_draft(request: Request) -> JSONResponse:
         draft_id = request.path_params["draft_id"]
         cancelled = write_guard.cancel_draft(draft_id)
+        audit_logger.record(
+            tool_name="cancel_draft",
+            mode="write",
+            outcome="cancelled",
+            draft_id=draft_id,
+            details={"existed": cancelled},
+        )
         return JSONResponse({"status": "CANCELLED", "draft_id": draft_id, "existed": cancelled})
 
     routes = [
