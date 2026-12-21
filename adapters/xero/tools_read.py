@@ -90,6 +90,24 @@ def setup_find_tax_entities(client: XeroClient, args: dict[str, Any]) -> dict[st
     return _paginate(rows, args)
 
 
+def setup_view_tax_entity(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
+    tax_type = args["tax_type"]
+    res = client.request("GET", "/TaxRates", params={"where": f'TaxType=="{tax_type}"'})
+    t = (res.get("TaxRates") or [{}])[0]
+    return {
+        "tax_type": t.get("TaxType"),
+        "name": t.get("Name"),
+        "effective_rate": t.get("EffectiveRate"),
+        "display_tax_rate": t.get("DisplayTaxRate"),
+        "status": t.get("Status"),
+        "can_apply_to_assets": t.get("CanApplyToAssets"),
+        "can_apply_to_equity": t.get("CanApplyToEquity"),
+        "can_apply_to_expenses": t.get("CanApplyToExpenses"),
+        "can_apply_to_liabilities": t.get("CanApplyToLiabilities"),
+        "can_apply_to_revenue": t.get("CanApplyToRevenue"),
+    }
+
+
 def contact_find_customers(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
     res = client.request("GET", "/Contacts", params={"where": "IsCustomer==true"})
     search = (args.get("search_text") or "").lower()
@@ -135,6 +153,10 @@ def contact_find_suppliers(client: XeroClient, args: dict[str, Any]) -> dict[str
     return _paginate(rows, args)
 
 
+def contact_view_supplier(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
+    return contact_view_customer(client, args)
+
+
 def stock_find_products(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
     res = client.request("GET", "/Items")
     search = (args.get("search_text") or "").lower()
@@ -150,6 +172,22 @@ def stock_find_products(client: XeroClient, args: dict[str, Any]) -> dict[str, A
             "is_tracked": i.get("IsTrackedAsInventory", False),
         })
     return _paginate(rows, args)
+
+
+def stock_view_product(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
+    code = args["code"]
+    res = client.request("GET", f"/Items/{code}")
+    i = (res.get("Items") or [{}])[0]
+    return {
+        "product_code": i.get("Code"),
+        "product_name": i.get("Name"),
+        "description": i.get("Description"),
+        "is_tracked": i.get("IsTrackedAsInventory", False),
+        "qty_on_hand": i.get("QuantityOnHand"),
+        "total_cost_pool": i.get("TotalCostPool"),
+        "sales_details": i.get("SalesDetails"),
+        "purchase_details": i.get("PurchaseDetails"),
+    }
 
 
 def stock_check_balance(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
@@ -188,6 +226,31 @@ def sales_find_documents(client: XeroClient, args: dict[str, Any]) -> dict[str, 
     return _paginate(rows, args)
 
 
+def sales_view_document(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
+    doc_type = args.get("type", "invoice")
+    doc_id = args["doc_no"]
+    if doc_type == "quotation":
+        res = client.request("GET", f"/Quotes/{doc_id}")
+        return (res.get("Quotes") or [{}])[0]
+    if doc_type == "credit_note":
+        res = client.request("GET", f"/CreditNotes/{doc_id}")
+        return (res.get("CreditNotes") or [{}])[0]
+    res = client.request("GET", f"/Invoices/{doc_id}")
+    return (res.get("Invoices") or [{}])[0]
+
+
+def sales_view_document_settlements(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
+    doc_type = args.get("type", "invoice")
+    doc_id = args["doc_no"]
+    if doc_type == "credit_note":
+        res = client.request("GET", f"/CreditNotes/{doc_id}")
+        doc = (res.get("CreditNotes") or [{}])[0]
+        return {"doc_no": doc.get("CreditNoteNumber"), "allocations": doc.get("Allocations", []), "payments": doc.get("Payments", [])}
+    res = client.request("GET", f"/Invoices/{doc_id}")
+    doc = (res.get("Invoices") or [{}])[0]
+    return {"doc_no": doc.get("InvoiceNumber"), "payments": doc.get("Payments", []), "credit_notes": doc.get("CreditNotes", []), "prepayments": doc.get("Prepayments", []), "overpayments": doc.get("Overpayments", [])}
+
+
 def purchase_find_documents(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
     doc_type = args.get("type", "invoice")
     if doc_type == "order":
@@ -205,6 +268,162 @@ def purchase_find_documents(client: XeroClient, args: dict[str, Any]) -> dict[st
     return _paginate(rows, args)
 
 
+def purchase_view_document(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
+    doc_type = args.get("type", "invoice")
+    doc_id = args["doc_no"]
+    if doc_type == "order":
+        res = client.request("GET", f"/PurchaseOrders/{doc_id}")
+        return (res.get("PurchaseOrders") or [{}])[0]
+    if doc_type == "return":
+        res = client.request("GET", f"/CreditNotes/{doc_id}")
+        return (res.get("CreditNotes") or [{}])[0]
+    res = client.request("GET", f"/Invoices/{doc_id}")
+    return (res.get("Invoices") or [{}])[0]
+
+
+def purchase_view_document_settlements(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
+    doc_type = args.get("type", "invoice")
+    doc_id = args["doc_no"]
+    if doc_type == "return":
+        res = client.request("GET", f"/CreditNotes/{doc_id}")
+        doc = (res.get("CreditNotes") or [{}])[0]
+        return {"doc_no": doc.get("CreditNoteNumber"), "allocations": doc.get("Allocations", []), "payments": doc.get("Payments", [])}
+    res = client.request("GET", f"/Invoices/{doc_id}")
+    doc = (res.get("Invoices") or [{}])[0]
+    return {"doc_no": doc.get("InvoiceNumber"), "payments": doc.get("Payments", []), "credit_notes": doc.get("CreditNotes", [])}
+
+
+def payment_find_vouchers(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
+    kind = args.get("type", "payment")
+    if kind == "bank_transaction":
+        res = client.request("GET", "/BankTransactions")
+        rows = [
+            {
+                "voucher_no": b.get("BankTransactionID"),
+                "date": b.get("DateString"),
+                "type": b.get("Type"),
+                "contact": (b.get("Contact") or {}).get("Name"),
+                "total": b.get("Total"),
+                "status": b.get("Status"),
+            }
+            for b in res.get("BankTransactions", [])
+        ]
+        return _paginate(rows, args)
+    res = client.request("GET", "/Payments")
+    rows = [
+        {
+            "voucher_no": p.get("PaymentID"),
+            "date": p.get("Date"),
+            "amount": p.get("Amount"),
+            "payment_type": p.get("PaymentType"),
+            "status": p.get("Status"),
+            "invoice_no": (p.get("Invoice") or {}).get("InvoiceNumber"),
+        }
+        for p in res.get("Payments", [])
+    ]
+    return _paginate(rows, args)
+
+
+def payment_view_voucher(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
+    kind = args.get("type", "payment")
+    voucher_id = args["voucher_no"]
+    if kind == "bank_transaction":
+        res = client.request("GET", f"/BankTransactions/{voucher_id}")
+        return (res.get("BankTransactions") or [{}])[0]
+    res = client.request("GET", f"/Payments/{voucher_id}")
+    return (res.get("Payments") or [{}])[0]
+
+
+def payment_view_voucher_settlements(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
+    voucher_id = args["voucher_no"]
+    res = client.request("GET", f"/Payments/{voucher_id}")
+    p = (res.get("Payments") or [{}])[0]
+    return {
+        "voucher_no": p.get("PaymentID"),
+        "amount": p.get("Amount"),
+        "invoice": p.get("Invoice"),
+        "credit_note": p.get("CreditNote"),
+        "prepayment": p.get("Prepayment"),
+        "overpayment": p.get("Overpayment"),
+    }
+
+
+def ledger_find_journal_entries(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
+    res = client.request("GET", "/ManualJournals")
+    rows = [
+        {
+            "doc_no": j.get("ManualJournalID"),
+            "date": j.get("Date"),
+            "narration": j.get("Narration"),
+            "status": j.get("Status"),
+        }
+        for j in res.get("ManualJournals", [])
+    ]
+    return _paginate(rows, args)
+
+
+def ledger_view_journal_entry(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
+    journal_id = args["doc_no"]
+    res = client.request("GET", f"/ManualJournals/{journal_id}")
+    return (res.get("ManualJournals") or [{}])[0]
+
+
+def ledger_find_outstanding_items(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
+    party = args.get("party_type", "customer")
+    inv_type = "ACCREC" if party == "customer" else "ACCPAY"
+    res = client.request("GET", "/Invoices", params={"where": f'Type=="{inv_type}"&&Status=="AUTHORISED"&&AmountDue>0'})
+    rows = [
+        {
+            "doc_no": inv.get("InvoiceNumber"),
+            "doc_date": inv.get("DateString"),
+            "due_date": inv.get("DueDateString"),
+            "contact": (inv.get("Contact") or {}).get("Name"),
+            "total": inv.get("Total"),
+            "amount_due": inv.get("AmountDue"),
+            "currency_code": inv.get("CurrencyCode"),
+        }
+        for inv in res.get("Invoices", [])
+    ]
+    return _paginate(rows, args)
+
+
+def ledger_find_settlements(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
+    res = client.request("GET", "/Payments")
+    rows = [
+        {
+            "settlement_id": p.get("PaymentID"),
+            "date": p.get("Date"),
+            "amount": p.get("Amount"),
+            "status": p.get("Status"),
+            "invoice_no": (p.get("Invoice") or {}).get("InvoiceNumber"),
+        }
+        for p in res.get("Payments", [])
+    ]
+    return _paginate(rows, args)
+
+
+def ledger_view_settlement(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
+    settlement_id = args["settlement_id"]
+    res = client.request("GET", f"/Payments/{settlement_id}")
+    return (res.get("Payments") or [{}])[0]
+
+
+def _compute_invoice_summary(client: XeroClient, inv_type: str) -> dict[str, Any]:
+    res = client.request("GET", "/Invoices", params={"where": f'Type=="{inv_type}"'})
+    invoices = res.get("Invoices", [])
+    total = sum(float(i.get("Total") or 0) for i in invoices)
+    outstanding = sum(float(i.get("AmountDue") or 0) for i in invoices)
+    return {"document_count": len(invoices), "total_amount": round(total, 2), "outstanding_amount": round(outstanding, 2)}
+
+
+def report_sales_summary(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
+    return _compute_invoice_summary(client, "ACCREC")
+
+
+def report_purchase_summary(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
+    return _compute_invoice_summary(client, "ACCPAY")
+
+
 def report_ageing(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
     party = args.get("party_type", "customer")
     endpoint = "/Reports/AgedReceivablesByContact" if party == "customer" else "/Reports/AgedPayablesByContact"
@@ -217,12 +436,29 @@ READ_TOOLS = {
     "setup_find_lookup_data": setup_find_lookup_data,
     "setup_find_accounts": setup_find_accounts,
     "setup_find_tax_entities": setup_find_tax_entities,
+    "setup_view_tax_entity": setup_view_tax_entity,
     "contact_find_customers": contact_find_customers,
     "contact_view_customer": contact_view_customer,
     "contact_find_suppliers": contact_find_suppliers,
+    "contact_view_supplier": contact_view_supplier,
     "stock_find_products": stock_find_products,
+    "stock_view_product": stock_view_product,
     "stock_check_balance": stock_check_balance,
     "sales_find_documents": sales_find_documents,
+    "sales_view_document": sales_view_document,
+    "sales_view_document_settlements": sales_view_document_settlements,
     "purchase_find_documents": purchase_find_documents,
+    "purchase_view_document": purchase_view_document,
+    "purchase_view_document_settlements": purchase_view_document_settlements,
+    "payment_find_vouchers": payment_find_vouchers,
+    "payment_view_voucher": payment_view_voucher,
+    "payment_view_voucher_settlements": payment_view_voucher_settlements,
+    "ledger_find_journal_entries": ledger_find_journal_entries,
+    "ledger_view_journal_entry": ledger_view_journal_entry,
+    "ledger_find_outstanding_items": ledger_find_outstanding_items,
+    "ledger_find_settlements": ledger_find_settlements,
+    "ledger_view_settlement": ledger_view_settlement,
+    "report_sales_summary": report_sales_summary,
+    "report_purchase_summary": report_purchase_summary,
     "report_ageing": report_ageing,
 }
