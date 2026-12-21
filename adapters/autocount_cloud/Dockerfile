@@ -7,10 +7,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONPATH=/app/src \
     MCP_HOST=0.0.0.0
 
-COPY requirements.txt .
+COPY adapters/autocount_cloud/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY src ./src
+COPY adapters/autocount_cloud/src ./src
+COPY core ./core
+COPY adapters/xero ./adapters/xero
 
 EXPOSE 8000
 
