@@ -765,7 +765,8 @@ class AutoCountCloudAdapter(AccountingAdapter):
         res = await self._post_listing(path, page=1, limit=MAX_LIMIT, flt=flt)
         as_of_dt = date.fromisoformat(as_of[:10])
         buckets = {"current": 0.0, "30d": 0.0, "60d": 0.0, "90d_plus": 0.0}
-        for row in res["data"]:
+        for raw_row in res["data"]:
+            row = raw_row.get("master") if isinstance(raw_row.get("master"), dict) else raw_row
             if row.get("cancelled"):
                 continue
             out = float(row.get("outstandingAmount") or 0)
