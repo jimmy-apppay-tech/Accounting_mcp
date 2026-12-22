@@ -232,7 +232,7 @@ class XeroGatewayMiddleware:
                 tools.append({
                     "name": "get_audit_log",
                     "description": "Read recent MCP tool call audit log entries.",
-                    "inputSchema": TOOL_SCHEMAS["get_audit_log"],
+                    "inputSchema": TOOL_SCHEMAS.get("get_audit_log", {}).get("inputSchema", {"type": "object", "properties": {}}),
                 })
             return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": tools}}
 
