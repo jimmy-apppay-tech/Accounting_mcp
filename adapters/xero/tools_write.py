@@ -14,7 +14,7 @@ _CONFIRM_SECRET = os.getenv("MCP_CONFIRM_SECRET", "xero-mcp-dev-secret").encode(
 def _make_confirmation_token(tool: str, args: dict[str, Any]) -> str:
     clean_args = {k: v for k, v in args.items() if k not in ("dry_run", "confirmation_token")}
     payload = json.dumps({"tool": tool, "args": clean_args}, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hmac.new(_CONFIRM_SECRET, payload, hashlib.sha256).hexdigest()
+    return hmac.new(_CONFIRM_SECRET, payload, hashlib.sha256).hexdigest()[:24]
 
 
 def _verify_or_preview(tool: str, args: dict[str, Any], summary: str) -> dict[str, Any] | None:
