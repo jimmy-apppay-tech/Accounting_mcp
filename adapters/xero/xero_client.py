@@ -2,6 +2,7 @@
 
 import base64
 import json
+import os
 import threading
 import time
 import urllib.error
@@ -35,11 +36,19 @@ class XeroClient:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         env = _load_env()
-        self.client_id = env.get("XERO_CLIENT_ID", "")
-        self.client_secret = env.get("XERO_CLIENT_SECRET", "")
-        if not TOKENS_PATH.exists():
-            raise RuntimeError("xero_tokens.json not found. Run oauth_setup.py first.")
-        self._tokens = json.loads(TOKENS_PATH.read_text(encoding="utf-8"))
+        self.client_id = env.get("XERO_CLIENT_ID") or os.getenv("XERO_CLIENT_ID", "")
+        self.client_secret = env.get("XERO_CLIENT_SECRET") or os.getenv("XERO_CLIENT_SECRET", "")
+        if TOKENS_PATH.exists():
+            self._tokens = json.loads(TOKENS_PATH.read_text(encoding="utf-8"))
+        elif os.getenv("XERO_REFRESH_TOKEN"):
+            self._tokens = {
+                "refresh_token": os.environ["XERO_REFRESH_TOKEN"],
+                "tenant_id": os.getenv("XERO_TENANT_ID", "629c7d71-1ee4-4566-b0bf-56db65f90f30"),
+                "access_token": "",
+                "expires_at": 0,
+            }
+        else:
+            raise RuntimeError("xero_tokens.json not found and XERO_REFRESH_TOKEN is not set.")
 
     @property
     def tenant_id(self) -> str:
