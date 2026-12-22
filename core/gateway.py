@@ -7,14 +7,72 @@ import os
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlencode
 
 _XERO_DIR = str(Path(__file__).resolve().parents[1] / "adapters" / "xero")
 if _XERO_DIR not in sys.path:
     sys.path.insert(0, _XERO_DIR)
 
+_CORE_DIR = str(Path(__file__).resolve().parent)
+if _CORE_DIR not in sys.path:
+    sys.path.insert(0, _CORE_DIR)
+
+from audit import log_tool_call, read_audit_log  # noqa: E402
+from schemas import TOOL_SCHEMAS  # noqa: E402
+from tenants import get_tenant_mapping, save_tenant_mapping  # noqa: E402
+from tool_schemas import TOOL_SCHEMAS  # noqa: E402
 from tools_read import EXCLUDED_TOOLS, READ_TOOLS, UnsupportedError  # noqa: E402
 from tools_write import WRITE_TOOLS  # noqa: E402
 from xero_client import XeroClient  # noqa: E402
+
+
+class ApprovalGate:
+    """Enforces confirmation/approval_token for ledger-impacting tools and flags high-value calls."""
+
+    LEDGER_PREFIXES = ("post_", "finalize_")
+
+    def __init__(self, threshold: float | None = None) -> None:
+        self.threshold = (
+            threshold
+            if threshold is not None
+            else float(os.getenv("APPROVAL_THRESHOLD", "10000"))
+        )
+
+    @classmethod
+    def is_ledger_impacting(cls, tool_name: str, args: dict[str, Any]) -> bool:
+        if tool_name.startswith(cls.LEDGER_PREFIXES):
+            return True
+        status = str(args.get("status", "")).upper()
+        return status in ("AUTHORISED", "POSTED")
+
+    def is_flagged(self, tool_name: str, args: dict[str, Any]) -> bool:
+        if self.is_ledger_impacting(tool_name, args):
+            return True
+        for key in ("amount", "total", "total_amount"):
+            val = args.get(key)
+            if isinstance(val, (int, float)) and val >= self.threshold:
+                return True
+        return False
+
+    def check(self, tool_name: str, args: dict[str, Any]) -> tuple[bool, bool, str | None]:
+        flagged = self.is_flagged(tool_name, args)
+        if not self.is_ledger_impacting(tool_name, args):
+            return True, flagged, None
+
+        if args.get("confirmed") is True:
+            return True, flagged, None
+
+        expected_token = os.getenv("APPROVAL_TOKEN")
+        provided_token = args.get("approval_token")
+        if provided_token:
+            if expected_token is None or provided_token == expected_token:
+                return True, flagged, None
+
+        return (
+            False,
+            True,
+            f"Tool '{tool_name}' is ledger-impacting and requires 'confirmed: true' or a valid 'approval_token'.",
+        )
 
 
 def _is_xero_tenant(company_id: str | None) -> bool:
@@ -30,6 +88,7 @@ class XeroGatewayMiddleware:
     def __init__(self, app: Any) -> None:
         self.app = app
         self._client: XeroClient | None = None
+        self._gate = ApprovalGate()
 
     def _get_client(self) -> XeroClient:
         if self._client is None:
@@ -37,18 +96,34 @@ class XeroGatewayMiddleware:
         return self._client
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
-        if scope.get("type") != "http" or scope.get("method") != "POST":
+        if scope.get("type") != "http":
             await self.app(scope, receive, send)
             return
 
         path = scope.get("path", "")
+        method = scope.get("method", "")
+
+        if method == "GET" and (path.startswith("/oauth/") or path.startswith("/tenants/")):
+            status, resp_headers, body = self._handle_oauth_or_tenant(path, scope.get("query_string", b""))
+            await send({
+                "type": "http.response.start",
+                "status": status,
+                "headers": resp_headers + [(b"content-length", str(len(body)).encode("latin1"))],
+            })
+            await send({"type": "http.response.body", "body": body})
+            return
+
+        if method != "POST":
+            await self.app(scope, receive, send)
+            return
         is_xero_path = path in ("/xero/mcp/read", "/xero/mcp/write")
         if path not in ("/mcp/read", "/mcp/write") and not is_xero_path:
             await self.app(scope, receive, send)
             return
 
         headers = {k.decode("latin1").lower(): v.decode("latin1") for k, v in scope.get("headers", [])}
-        if not is_xero_path and not _is_xero_tenant(headers.get("x-company-id")):
+        company_id = headers.get("x-company-id")
+        if not is_xero_path and not _is_xero_tenant(company_id):
             await self.app(scope, receive, send)
             return
 
@@ -61,7 +136,7 @@ class XeroGatewayMiddleware:
             if not msg.get("more_body"):
                 break
 
-        resp = self._handle_jsonrpc(normalized_path, body)
+        resp = self._handle_jsonrpc(normalized_path, body, company_id=company_id)
         raw = json.dumps(resp).encode("utf-8")
         await send({
             "type": "http.response.start",
@@ -70,7 +145,59 @@ class XeroGatewayMiddleware:
         })
         await send({"type": "http.response.body", "body": raw})
 
-    def _handle_jsonrpc(self, path: str, body: bytes) -> dict[str, Any]:
+    def _handle_oauth_or_tenant(
+        self, path: str, query_string: bytes
+    ) -> tuple[int, list[tuple[bytes, bytes]], bytes]:
+        qs = parse_qs(query_string.decode("latin1"))
+        if path.startswith("/tenants/"):
+            chat_id = path.removeprefix("/tenants/").strip("/")
+            mapping = get_tenant_mapping(chat_id)
+            if not mapping:
+                return 404, [(b"content-type", b"application/json")], json.dumps({"error": "Tenant not found"}).encode()
+            safe = {k: v for k, v in mapping.items() if k != "tokens"}
+            return 200, [(b"content-type", b"application/json")], json.dumps(safe).encode()
+
+        if path in ("/oauth/xero/login", "/oauth/autocount/login"):
+            provider = "xero" if "xero" in path else "autocount"
+            chat_id = (qs.get("chat_id") or ["default"])[0]
+            client_id = os.getenv(f"{provider.upper()}_CLIENT_ID", "")
+            redirect_uri = os.getenv(f"{provider.upper()}_REDIRECT_URI", f"http://localhost:8000/oauth/{provider}/callback")
+            auth_base = (
+                "https://login.xero.com/identity/connect/authorize"
+                if provider == "xero"
+                else "https://accounting-api.autocountsoft.com/oauth/authorize"
+            )
+            params = urlencode({
+                "response_type": "code",
+                "client_id": client_id,
+                "redirect_uri": redirect_uri,
+                "scope": "accounting.transactions accounting.contacts accounting.settings offline_access" if provider == "xero" else "full",
+                "state": chat_id,
+            })
+            return 302, [(b"location", f"{auth_base}?{params}".encode("latin1"))], b""
+
+        if path in ("/oauth/xero/callback", "/oauth/autocount/callback"):
+            provider = "xero" if "xero" in path else "autocount"
+            code = (qs.get("code") or [""])[0]
+            chat_id = (qs.get("state") or ["default"])[0]
+            company_id = (qs.get("tenant_id") or [os.getenv("XERO_TENANT_ID", provider)])[0]
+            if not code:
+                return 400, [(b"content-type", b"application/json")], json.dumps({"error": "Missing authorization code"}).encode()
+            save_tenant_mapping(
+                chat_id,
+                provider=provider,
+                company_id=company_id,
+                tokens={"code": code},
+            )
+            return (
+                200,
+                [(b"content-type", b"application/json")],
+                json.dumps({"status": "connected", "provider": provider, "chat_id": chat_id, "company_id": company_id}).encode(),
+            )
+
+        return 404, [(b"content-type", b"application/json")], json.dumps({"error": "Not found"}).encode()
+
+    def _handle_jsonrpc(self, path: str, body: bytes, company_id: str | None = None) -> dict[str, Any]:
         try:
             req = json.loads(body.decode("utf-8"))
         except json.JSONDecodeError:
@@ -93,13 +220,54 @@ class XeroGatewayMiddleware:
             }
 
         if method == "tools/list":
-            tools = [{"name": n, "description": f"Xero MCP tool: {n}", "inputSchema": {"type": "object"}} for n in tool_map]
+            tools = [
+                {
+                    "name": n,
+                    "description": TOOL_SCHEMAS.get(n, {}).get("description", f"Xero MCP tool: {n}"),
+                    "inputSchema": TOOL_SCHEMAS.get(n, {}).get("inputSchema", {"type": "object", "properties": {}}),
+                }
+                for n in tool_map
+            ]
+            if path == "/mcp/read":
+                tools.append({
+                    "name": "get_audit_log",
+                    "description": "Read recent MCP tool call audit log entries.",
+                    "inputSchema": TOOL_SCHEMAS["get_audit_log"],
+                })
             return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": tools}}
 
         if method == "tools/call":
             name = params.get("name", "")
             args = params.get("arguments") or {}
+
+            if path == "/mcp/read" and name == "get_audit_log":
+                entries = read_audit_log(
+                    limit=int(args.get("limit", 50)),
+                    company_id=args.get("company_id"),
+                    tool_name=args.get("tool_name"),
+                    flagged_only=bool(args.get("flagged_only", False)),
+                )
+                log_tool_call(
+                    company_id=company_id,
+                    tool_name=name,
+                    args=args,
+                    outcome="success",
+                    flagged=False,
+                )
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {"content": [{"type": "text", "text": json.dumps(entries, indent=2)}]},
+                }
+
             if name in EXCLUDED_TOOLS:
+                log_tool_call(
+                    company_id=company_id,
+                    tool_name=name,
+                    args=args,
+                    outcome="unsupported",
+                    flagged=False,
+                )
                 return {
                     "jsonrpc": "2.0",
                     "id": req_id,
@@ -108,19 +276,84 @@ class XeroGatewayMiddleware:
                         "content": [{"type": "text", "text": json.dumps({"error": {"code": "UNSUPPORTED", "provider": "xero", "tool": name}})}],
                     },
                 }
+
             fn = tool_map.get(name)
             if not fn:
+                log_tool_call(
+                    company_id=company_id,
+                    tool_name=name,
+                    args=args,
+                    outcome="unknown_tool",
+                    flagged=False,
+                )
                 return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Unknown tool: {name}"}}
+
+            flagged = False
+            if path == "/mcp/write":
+                allowed, flagged, reason = self._gate.check(name, args)
+                if not allowed:
+                    log_tool_call(
+                        company_id=company_id,
+                        tool_name=name,
+                        args=args,
+                        outcome="blocked",
+                        flagged=flagged,
+                        error=reason,
+                    )
+                    return {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "result": {
+                            "isError": True,
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": json.dumps({
+                                        "error": {
+                                            "code": "APPROVAL_REQUIRED",
+                                            "tool": name,
+                                            "message": reason,
+                                        },
+                                        "flagged": flagged,
+                                    }),
+                                }
+                            ],
+                        },
+                    }
+
             try:
                 out = fn(self._get_client(), args)
+                log_tool_call(
+                    company_id=company_id,
+                    tool_name=name,
+                    args=args,
+                    outcome="success",
+                    flagged=flagged,
+                )
                 return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": json.dumps(out, indent=2)}]}}
             except UnsupportedError as e:
+                log_tool_call(
+                    company_id=company_id,
+                    tool_name=name,
+                    args=args,
+                    outcome="unsupported",
+                    flagged=flagged,
+                    error=str(e),
+                )
                 return {
                     "jsonrpc": "2.0",
                     "id": req_id,
                     "result": {"isError": True, "content": [{"type": "text", "text": json.dumps({"error": {"code": "UNSUPPORTED", "provider": "xero", "tool": name, "message": str(e)}})}]},
                 }
             except Exception as e:
+                log_tool_call(
+                    company_id=company_id,
+                    tool_name=name,
+                    args=args,
+                    outcome="error",
+                    flagged=flagged,
+                    error=str(e),
+                )
                 return {"jsonrpc": "2.0", "id": req_id, "result": {"isError": True, "content": [{"type": "text", "text": str(e)}]}}
 
         return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Unknown method: {method}"}}
