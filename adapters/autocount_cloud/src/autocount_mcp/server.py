@@ -882,9 +882,8 @@ def create_app(
             sys.path.insert(0, str(_root))
         from core.gateway import XeroGatewayMiddleware
         app.add_middleware(XeroGatewayMiddleware)
-    except ImportError as exc:
-        import logging
-        logging.getLogger("autocount_mcp").warning("XeroGatewayMiddleware not loaded: %s", exc)
+    except Exception as exc:
+        print(f"XERO_GATEWAY_LOAD_ERROR: {type(exc).__name__}: {exc}", flush=True)
     app.add_middleware(SSEProxyFlushMiddleware)
     app.add_middleware(
         MCPAuthMiddleware,
