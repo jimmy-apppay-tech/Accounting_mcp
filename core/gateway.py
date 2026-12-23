@@ -90,6 +90,7 @@ class XeroGatewayMiddleware:
         self.app = app
         self._client: XeroClient | None = None
         self._gate = ApprovalGate()
+        self._drafts: dict[str, tuple[Any, dict[str, Any]]] = {}
 
     def _get_client(self) -> XeroClient:
         if self._client is None:
@@ -104,7 +105,23 @@ class XeroGatewayMiddleware:
         path = scope.get("path", "")
         method = scope.get("method", "")
 
-        if method == "GET" and path == "/xero/invoice/pdf":
+        if method == "POST" and path.startswith("/drafts/") and path.endswith(("/approve", "/cancel")):
+            parts = path.strip("/").split("/")
+            if len(parts) == 3 and parts[1] in self._drafts:
+                draft_id, action = parts[1], parts[2]
+                fn, saved_args = self._drafts.pop(draft_id)
+                if action == "cancel":
+                    resp = {"status": "cancelled", "draft_id": draft_id}
+                else:
+                    try:
+                        out = fn(self._get_client(), {**saved_args, "dry_run": False, "confirmation_token": draft_id})
+                        resp = {"status": "approved", "draft_id": draft_id, "data": out}
+                    except Exception as e:
+                        resp = {"status": "error", "error": str(e)}
+                raw = json.dumps(resp).encode("utf-8")
+                await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(raw)).encode("latin1"))]})
+                await send({"type": "http.response.body", "body": raw})
+                return
             qs = parse_qs(scope.get("query_string", b"").decode("latin1"))
             doc_no = (qs.get("doc_no") or [""])[0].strip()
             if not doc_no:
@@ -345,6 +362,8 @@ class XeroGatewayMiddleware:
 
             try:
                 out = fn(self._get_client(), args)
+                if isinstance(out, dict) and out.get("dry_run") and out.get("confirmation_token"):
+                    self._drafts[out["confirmation_token"]] = (fn, dict(args))
                 log_tool_call(
                     company_id=company_id,
                     tool_name=name,
