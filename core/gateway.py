@@ -103,6 +103,27 @@ class XeroGatewayMiddleware:
         path = scope.get("path", "")
         method = scope.get("method", "")
 
+        if method == "GET" and path == "/xero/invoice/pdf":
+            qs = parse_qs(scope.get("query_string", b"").decode("latin1"))
+            doc_no = (qs.get("doc_no") or [""])[0].strip()
+            if not doc_no:
+                raw = json.dumps({"error": "Missing doc_no query parameter"}).encode("utf-8")
+                await send({"type": "http.response.start", "status": 400, "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(raw)).encode("latin1"))]})
+                await send({"type": "http.response.body", "body": raw})
+                return
+            pdf_bytes = self._get_client().request_pdf(f"/Invoices/{doc_no}")
+            await send({
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [
+                    (b"content-type", b"application/pdf"),
+                    (b"content-disposition", f'attachment; filename="{doc_no}.pdf"'.encode("latin1")),
+                    (b"content-length", str(len(pdf_bytes)).encode("latin1")),
+                ],
+            })
+            await send({"type": "http.response.body", "body": pdf_bytes})
+            return
+
         if method == "GET" and (path.startswith("/oauth/") or path.startswith("/tenants/")):
             status, resp_headers, body = self._handle_oauth_or_tenant(path, scope.get("query_string", b""))
             await send({
