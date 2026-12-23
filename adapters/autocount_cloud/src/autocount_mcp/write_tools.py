@@ -11,6 +11,27 @@ from mcp.server.mcpserver import MCPServer
 from .adapters.autocount_cloud import AutoCountAPIError
 from .adapters.base import AccountingAdapter
 from .safety import WriteGuard
+from .swagger_validator import SwaggerValidator
+
+_SWAGGER = SwaggerValidator()
+
+_DOC_PATH_MAP: dict[tuple[str, str], str] = {
+    ("sales_create_document", "quotation"): "/quotation",
+    ("sales_create_document", "invoice"): "/invoice",
+    ("sales_create_document", "credit_note"): "/creditnote",
+    ("purchase_create_document", "order"): "/purchaseorder",
+    ("purchase_create_document", "invoice"): "/purchaseinvoice",
+    ("purchase_create_document", "return"): "/purchasereturn",
+    ("stock_create_document", "adjustment"): "/stockadjustment",
+    ("stock_create_document", "transfer"): "/stocktransfer",
+}
+_SIMPLE_PATH_MAP: dict[str, str] = {
+    "contact_save_customer": "/debtor",
+    "contact_save_supplier": "/creditor",
+    "payment_create_voucher": "/payment",
+    "ledger_create_journal_entry": "/journalentry",
+    "ledger_create_settlement": "/knockoffentry",
+}
 
 
 async def _execute_guarded_write(
@@ -24,6 +45,19 @@ async def _execute_guarded_write(
     fn: Callable[[], Awaitable[dict[str, Any]]],
 ) -> dict[str, Any]:
     if dry_run:
+        if payload.get("action", "create") == "create":
+            sw_path = _DOC_PATH_MAP.get((tool_name, str(payload.get("type") or ""))) or _SIMPLE_PATH_MAP.get(tool_name)
+            if sw_path:
+                await _SWAGGER.ensure_loaded()
+                sw_payload = payload.get("payload") if isinstance(payload.get("payload"), dict) else payload
+                sw_missing = _SWAGGER.validate_post(sw_path, sw_payload)
+                if sw_missing:
+                    return {
+                        "status": "MISSING_FIELDS",
+                        "tool": tool_name,
+                        "missing_fields": sw_missing,
+                        "message": "Ask the user for the missing required fields: " + ", ".join(sw_missing),
+                    }
         return guard.issue_dry_run(
             operation_id=operation_id, tool_name=tool_name, payload=payload
         )

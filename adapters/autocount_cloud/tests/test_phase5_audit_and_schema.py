@@ -8,6 +8,7 @@ from typing import Any
 
 from autocount_mcp.audit import AuditLogger
 from autocount_mcp.server import create_mcp_server
+from autocount_mcp.swagger_validator import SwaggerValidator
 
 
 class _StubSchemaAdapter:
@@ -65,3 +66,41 @@ def test_read_mcp_registers_audit_and_schema_tools(tmp_path: Path) -> None:
         assert audit_res is not None
 
     asyncio.run(_run())
+
+
+def test_swagger_validator_checks_nested_and_flat_schemas() -> None:
+    sv = SwaggerValidator()
+    sv.load_from_dict({
+        "paths": {
+            "/{accountBookId}/creditor": {
+                "post": {
+                    "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Creditor"}}}}
+                }
+            },
+            "/{accountBookId}/stockadjustment": {
+                "post": {
+                    "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/StockAdj"}}}}
+                }
+            },
+        },
+        "components": {
+            "schemas": {
+                "Creditor": {"required": ["companyName", "creditTerm"]},
+                "StockAdj": {
+                    "properties": {
+                        "master": {"$ref": "#/components/schemas/StockAdjMaster"},
+                        "details": {"type": "array", "items": {"$ref": "#/components/schemas/StockAdjDetail"}},
+                    }
+                },
+                "StockAdjMaster": {"required": ["docDate"]},
+                "StockAdjDetail": {"required": ["stockCode", "location"]},
+            }
+        },
+    })
+
+    assert sv.validate_post("/creditor", {"companyName": "ABC"}) == ["creditTerm"]
+    assert sv.validate_post("/creditor", {"companyName": "ABC", "creditTerm": "C.O.D."}) == []
+    assert sv.validate_post("/stockadjustment", {"header": {}, "lines": [{"stockCode": "C0F-01"}]}) == [
+        "master.docDate",
+        "line 1 location",
+    ]
