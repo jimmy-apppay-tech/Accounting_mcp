@@ -1,71 +1,1429 @@
 {
-  "name": "Xero MCP + Telegram Agent",
+  "name": "Xero MCP - Telegram Agent",
   "nodes": [
     {
       "parameters": {
         "updates": [
-          "message"
+          "message",
+          "callback_query"
         ],
         "additionalFields": {}
       },
-      "id": "telegram-trigger",
+      "id": "ff2601b8-1333-45d5-b12e-6485cb222d77",
       "name": "Telegram Trigger",
       "type": "n8n-nodes-base.telegramTrigger",
       "typeVersion": 1.1,
       "position": [
-        200,
-        300
+        4560,
+        4896
+      ],
+      "webhookId": "72510f65-babc-4a9d-83e1-add6779644a6",
+      "credentials": {
+        "telegramApi": {
+          "id": "PmJxIUfwHQwZemEV",
+          "name": "Xero MCP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cfg-mcp-base-url",
+              "name": "mcp_base_url",
+              "value": "https://accounting-mcp-p07d.onrender.com",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "ac130aca-efd2-4cdf-9969-6bfdf31de09a",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4784,
+        4896
       ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-is-callback",
+              "leftValue": "={{ Boolean($json.callback_query) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c78e9b96-b977-4827-b862-b57c64824415",
+      "name": "Is Button Click?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5008,
+        4896
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const cq = $input.first().json.callback_query || {};\nconst data = String(cq.data || '');\nconst idx = data.indexOf(':');\nconst action = idx >= 0 ? data.slice(0, idx) : data;\nconst target = idx >= 0 ? data.slice(idx + 1).trim() : '';\nreturn [{ json: {\n  action: action === 'approve' ? 'approve' : (action === 'email' ? 'email' : (action === 'do' ? 'do' : 'cancel')),\n  draft_id: target,\n  doc_no: target,\n  chat_id: cq.message?.chat?.id,\n  message_id: cq.message?.message_id,\n  message_text: cq.message?.text || '',\n  callback_query_id: cq.id\n}}];"
+      },
+      "id": "83446f5c-3e52-449c-b0d8-5fc1cb01026d",
+      "name": "Parse Button Click",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5232,
+        4224
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.mcp_base_url }}/drafts/{{ encodeURIComponent($json.draft_id) }}/{{ $json.action }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "d62e3fb4-de0d-4170-a3fb-07d883f25252",
+      "name": "Commit or Cancel Draft",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5904,
+        4608
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "dGViRbmdTOfuOGCE",
+          "name": "AutoCount MCP Header Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Parse Button Click').item.json.chat_id }}",
+        "text": "={{ $json.status === 'SUCCEEDED' ? '\u2705 Approved & Saved (' + ($json.tool || 'write') + ($json.accNo ? ' \u2014 ' + $json.accNo : ($json.productCode ? ' \u2014 ' + $json.productCode : ($json.docNo || $json.data?.docNo || $json.data?.master?.docNo ? ' \u2014 ' + ($json.docNo || $json.data?.docNo || $json.data?.master?.docNo) : ''))) + ')' : ($json.status === 'CANCELLED' ? '\u274c Cancelled.' : '\u26a0\ufe0f Failed: ' + ($json.error || JSON.stringify($json))) }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "86705bb1-35cb-4834-977c-3b0dbf89c8d6",
+      "name": "Telegram Button Result",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        6128,
+        4704
+      ],
+      "webhookId": "f06e7b4f-2d51-46ca-bab8-c230ea12ce5b",
+      "credentials": {
+        "telegramApi": {
+          "id": "PmJxIUfwHQwZemEV",
+          "name": "Xero MCP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-is-doc-created",
+              "leftValue": "={{ ['sales_create_document', 'purchase_create_document'].includes($json.tool) && $json.status === 'SUCCEEDED' && Boolean($json.docNo || $json.data?.docNo || $json.data?.master?.docNo) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "711dbd46-c7fc-4ea6-8861-dc193187f76f",
+      "name": "If Sales Doc Created?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6128,
+        4512
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Config').first().json.mcp_base_url }}/xero/invoice/pdf?doc_no={{ encodeURIComponent($json.docNo || $json.data?.docNo || $json.data?.master?.docNo) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "d1e6bcc4-fbdc-43bf-a069-0453558c2570",
+      "name": "Fetch Created PDF",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        6352,
+        4512
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "dGViRbmdTOfuOGCE",
+          "name": "AutoCount MCP Header Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "sendDocument",
+        "chatId": "={{ $('Parse Button Click').item.json.chat_id }}",
+        "binaryData": true,
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "={{ ($('Commit or Cancel Draft').item.json.tool === 'purchase_create_document') ? '\ud83d\udce7 Email to Supplier' : '\ud83d\udce7 Email to Customer' }}",
+                    "additionalFields": {
+                      "callback_data": "=email:{{ $('Commit or Cancel Draft').item.json.docNo || $('Commit or Cancel Draft').item.json.data?.docNo || $('Commit or Cancel Draft').item.json.data?.master?.docNo }}"
+                    }
+                  },
+                  {
+                    "text": "\ud83d\ude9a Delivery Order PDF",
+                    "additionalFields": {
+                      "callback_data": "=do:{{ $('Commit or Cancel Draft').item.json.docNo || $('Commit or Cancel Draft').item.json.data?.docNo || $('Commit or Cancel Draft').item.json.data?.master?.docNo }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {}
+      },
+      "id": "a9a8ec78-05b1-44a2-948f-c678f32d28ef",
+      "name": "Telegram Send PDF",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        6640,
+        4512
+      ],
+      "webhookId": "56439a76-81ac-42b4-9575-af6e252ac156",
+      "credentials": {
+        "telegramApi": {
+          "id": "PmJxIUfwHQwZemEV",
+          "name": "Xero MCP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "sendChatAction",
+        "chatId": "={{ $json.message.chat.id }}"
+      },
+      "id": "ff84c595-dbb4-431f-a261-dec0c74fea89",
+      "name": "Telegram Typing",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        5232,
+        4800
+      ],
+      "webhookId": "a0f3c510-5b06-4c52-a4c7-01972c28f957",
+      "credentials": {
+        "telegramApi": {
+          "id": "PmJxIUfwHQwZemEV",
+          "name": "Xero MCP"
+        }
+      }
     },
     {
       "parameters": {
         "promptType": "define",
-        "text": "={{ $json.message.text }}",
+        "text": "={{ $json.message?.text || $json.auto_prompt || '' }}",
         "options": {
-          "systemMessage": "You are an accounting assistant connected to Xero via MCP. Use the Xero MCP tools to answer questions about company profile, chart of accounts, tax rates, customers, suppliers, products, sales, purchases, and ageing reports. If a tool returns UNSUPPORTED, explain clearly that Xero does not support that operation."
+          "systemMessage": "You are a friendly, natural accounting assistant for Xero Accounting on Telegram.\n\nHow to behave:\n1. Talk like a helpful human assistant \u2014 NEVER use technical jargon like 'dry_run', 'confirmation_token', 'operation_id', 'JSON', 'MCP', Markdown '###' headers, or Markdown tables ('|---|---|' \u2014 Telegram does not render tables!).\n2. Keep replies short, mobile-friendly, and natural. Format lists cleanly (e.g. '1. ABC Cafe Sdn Bhd (CUST-001)') and omit redundant fields like 'Currency: MYR' when it's the default home currency, unless asked or it's a foreign currency.\n   For invoice/quote/order previews, use this clean numbered layout:\n   Here's the invoice ready to save:\n\n   Customer: ABC Cafe Sdn Bhd\n   Date: 22/12/2026 | Due: 21/01/2027\n\n   1. Arabica Coffee Beans (COFFEE-01)\n      10 \u00d7 RM45.00 = RM450.00\n\n   Total: RM450.00\n\n   Tap Approve to save, or tell me what to change.\n3. Always look up real data using your Read tools before answering. Never guess or invent company details, customers, or amounts.\n4. Xero-specific rules:\n   - Contacts use company_name (required), optional code (Account Number), email, currency_code. Do NOT ask for AutoCount fields like parentAccNo (300-0000) or creditTerm.\n   - Products/Items use product_code, product_name, price, and is_tracked. Do NOT ask for UOM or warehouse Location.\n   - If a user asks for warehouse/location stock split or sales agents, explain clearly that Xero standard Accounting API does not support locations or sales agents.\n5. For ANY create or edit request:\n   - Check if the customer/product exists using Read tools first.\n   - ALWAYS call the Write tool with dry_run=true ONLY (never call dry_run=false yourself; human approval happens via buttons).\n   - Only when the tool returns a confirmation_token, present a short friendly summary and append this exact single-line tag at the very end:\n     [[APPROVE|<confirmation_token>]]\n   - IMPORTANT: Simply OMIT unused optional parameters (never pass null).",
+          "returnIntermediateSteps": true
         }
       },
-      "id": "ai-agent",
+      "id": "61b5acd1-e81d-436a-9870-7ece4f785b5b",
       "name": "AI Agent",
       "type": "@n8n/n8n-nodes-langchain.agent",
       "typeVersion": 1.7,
       "position": [
-        460,
-        300
-      ]
+        6576,
+        5072
+      ],
+      "onError": "continueRegularOutput"
     },
     {
       "parameters": {
-        "sseEndpoint": "http://127.0.0.1:8000/mcp/read",
-        "serverTransport": "httpStreamable"
+        "sessionIdType": "customKey",
+        "sessionKey": "=xero_v2_{{ $json.message?.chat?.id || $json.callback_query?.message?.chat?.id || $json.chat_id }}",
+        "contextWindowLength": 10
       },
-      "id": "mcp-client",
-      "name": "Xero MCP Read",
-      "type": "@n8n/n8n-nodes-langchain.mcpClientTool",
-      "typeVersion": 1,
+      "id": "026162c4-0730-4315-88f8-ec0c3f887669",
+      "name": "Window Buffer Memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
       "position": [
-        520,
-        520
+        6464,
+        5296
       ]
     },
     {
       "parameters": {
-        "chatId": "={{ $('Telegram Trigger').item.json.message.chat.id }}",
-        "text": "={{ $json.output }}",
-        "additionalFields": {}
+        "authentication": "headerAuth",
+        "options": {},
+        "serverTransport": "httpStreamable",
+        "endpointUrl": "={{ $('Config').first().json.mcp_base_url }}/xero/mcp/read"
       },
-      "id": "telegram-reply",
+      "id": "a516f7cf-246e-4607-8ded-e4a4d8a10f40",
+      "name": "Xero MCP (Read)",
+      "type": "@n8n/n8n-nodes-langchain.mcpClientTool",
+      "typeVersion": 1.4,
+      "position": [
+        6640,
+        5296
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "dGViRbmdTOfuOGCE",
+          "name": "AutoCount MCP Header Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "headerAuth",
+        "options": {},
+        "serverTransport": "httpStreamable",
+        "endpointUrl": "={{ $('Config').first().json.mcp_base_url }}/xero/mcp/write"
+      },
+      "id": "d8a60f34-dd80-4129-ad8e-9f5ffaae0878",
+      "name": "Xero MCP (Write)",
+      "type": "@n8n/n8n-nodes-langchain.mcpClientTool",
+      "typeVersion": 1.4,
+      "position": [
+        6800,
+        5296
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "dGViRbmdTOfuOGCE",
+          "name": "AutoCount MCP Header Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const firstJson = $input.first().json || {};\nif (firstJson.error) {\n  return [{ json: { needs_approval: false, send_pdf: false, telegram_text: '\u26a0\ufe0f Sorry, I hit a snag: ' + String(firstJson.error.message || firstJson.error) } }];\n}\nconst raw = firstJson.output || '';\nconst stepsStr = JSON.stringify(firstJson.intermediateSteps || []);\nconst stripUi = (s) => s.replace(/^Ref:.*$/gm, '').replace(/^#{1,6}\\s+/gm, '').replace(/\\n{3,}/g, '\\n\\n').trim();\n\nconst appMatches = [...raw.matchAll(/\\[{1,2}APPROVE\\|([^\\]]+)\\]{1,2}/g)];\nif (appMatches.length > 0) {\n  let cleanText = raw;\n  for (const m of appMatches) {\n    cleanText = cleanText.replace(m[0], '');\n  }\n  cleanText = stripUi(cleanText) || 'Please review and approve:';\n\n  // Verify each draft_id actually came from a tool call in this run\n  const validMatches = appMatches.filter((m) => stepsStr.includes(m[1].trim()));\n  if (validMatches.length === 0) {\n    return [{ json: {\n      needs_approval: false,\n      send_pdf: false,\n      telegram_text: cleanText + '\\n\\n\u26a0\ufe0f I didn\\'t create a live draft for that yet \u2014 please send the request once more.'\n    }}];\n  }\n\n  return validMatches.map((m, idx) => ({\n    json: {\n      needs_approval: true,\n      send_pdf: false,\n      draft_id: m[1].trim(),\n      telegram_text: idx === 0\n        ? (validMatches.length > 1 ? `${cleanText}\\n\\n(1/${validMatches.length})` : cleanText)\n        : `(${idx + 1}/${validMatches.length}) Tap below to confirm item #${idx + 1}:`\n    }\n  }));\n}\n\nconst pdfMatch = raw.match(/\\[\\[EMAIL_PDF\\|([^|\\]]+)\\|([^|\\]]+)\\|([^|\\]]+)\\|([^\\]]+)\\]\\]/);\nif (pdfMatch) {\n  const [, doc_no, to_email, subject, html_body] = pdfMatch;\n  return [{ json: {\n    needs_approval: false,\n    send_pdf: true,\n    doc_no: doc_no.trim(),\n    to_email: to_email.trim(),\n    subject: subject.trim(),\n    html_body: html_body.trim(),\n    telegram_text: stripUi(raw.replace(pdfMatch[0], '')) || ('Emailed ' + doc_no + '.pdf to ' + to_email + '.')\n  }}];\n}\n\nreturn [{ json: { needs_approval: false, send_pdf: false, telegram_text: stripUi(raw) } }];"
+      },
+      "id": "2d30f0f0-5fce-44db-ae99-7c981da34fdc",
+      "name": "Parse Agent Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6928,
+        5072
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-needs-approval",
+              "leftValue": "={{ $json.needs_approval }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "39bb9817-0829-4008-bb7b-33c44f45648e",
+      "name": "If Needs Approval",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        7152,
+        5072
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Telegram Trigger').first().json.message?.chat?.id || $('Telegram Trigger').first().json.callback_query?.message?.chat?.id }}",
+        "text": "={{ $json.telegram_text }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "\u2705 Approve",
+                    "additionalFields": {
+                      "callback_data": "=approve:{{ $json.draft_id }}"
+                    }
+                  },
+                  {
+                    "text": "\u274c Cancel",
+                    "additionalFields": {
+                      "callback_data": "=cancel:{{ $json.draft_id }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "066dcc97-b86c-4625-920c-a415d7d8d161",
+      "name": "Telegram Approval Buttons",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        8048,
+        4880
+      ],
+      "webhookId": "65c2e496-5bbb-4c9a-95f5-289624983bb8",
+      "credentials": {
+        "telegramApi": {
+          "id": "PmJxIUfwHQwZemEV",
+          "name": "Xero MCP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-send-pdf",
+              "leftValue": "={{ $json.send_pdf }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9866e5d4-ba61-433e-96a6-84df993f0172",
+      "name": "If Send PDF",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        7376,
+        5168
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Config').first().json.mcp_base_url }}/xero/invoice/pdf?doc_no={{ encodeURIComponent($json.doc_no) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "3f2d4593-306a-4cb3-a5db-45059441cbe4",
+      "name": "Fetch Invoice PDF",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        7600,
+        5072
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "dGViRbmdTOfuOGCE",
+          "name": "AutoCount MCP Header Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $('Parse Agent Output').item.json.to_email }}",
+        "subject": "={{ $('Parse Agent Output').item.json.subject }}",
+        "message": "={{ $('Parse Agent Output').item.json.html_body }}",
+        "options": {
+          "appendAttribution": false,
+          "attachmentsUi": {
+            "attachmentsBinary": [
+              {}
+            ]
+          }
+        }
+      },
+      "id": "46174d28-4684-4217-aee7-825cd071655d",
+      "name": "Send Gmail with PDF",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        7824,
+        5072
+      ],
+      "webhookId": "8d080e5c-e301-4d6b-b6bf-61e4a5d8f24a",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "1cgqZvx3YO2JtpL9",
+          "name": "apppaydevteam@gmail.com"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Telegram Trigger').first().json.message?.chat?.id || $('Telegram Trigger').first().json.callback_query?.message?.chat?.id }}",
+        "text": "=\u2705 Invoice PDF Sent\n\n\u2022 Invoice: {{ $('Parse Agent Output').item.json.doc_no }}\n\u2022 To: {{ $('Parse Agent Output').item.json.to_email }}\n\u2022 Attachment: {{ $('Parse Agent Output').item.json.doc_no }}.pdf\n\u2022 Gmail ID: {{ $json.id }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "690bd77d-8d84-4a81-8bc9-92f674df217a",
+      "name": "Telegram Confirm PDF Sent",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        8048,
+        5072
+      ],
+      "webhookId": "2ee41185-2193-47ae-9b1f-a005f9e1cbd9",
+      "credentials": {
+        "telegramApi": {
+          "id": "PmJxIUfwHQwZemEV",
+          "name": "Xero MCP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Telegram Trigger').first().json.message?.chat?.id || $('Telegram Trigger').first().json.callback_query?.message?.chat?.id }}",
+        "text": "={{ $json.telegram_text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "c01e937a-cd4e-4314-ba33-2021193703e0",
       "name": "Telegram Reply",
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
       "position": [
-        740,
-        300
+        8048,
+        5264
+      ],
+      "webhookId": "95f36611-39cc-451e-aa2f-881f9fe9479f",
+      "credentials": {
+        "telegramApi": {
+          "id": "PmJxIUfwHQwZemEV",
+          "name": "Xero MCP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": "glm-5.3-flash",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        6256,
+        5296
+      ],
+      "id": "b2dfe7e2-c395-4c14-a57a-55a04fa5406d",
+      "name": "Ollama Chat Model",
+      "credentials": {
+        "ollamaApi": {
+          "id": "zRfOiSySxgDj9Evq",
+          "name": "Ollama account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-is-email-btn",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "email",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2e98b36a-2646-4ef3-91de-8645c9c00369",
+      "name": "If Email Button?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5456,
+        4320
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Config').first().json.mcp_base_url }}/invoice/email-info?doc_no={{ encodeURIComponent($json.doc_no) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "ff5a8e9a-d9e8-4657-858b-e3e876b85153",
+      "name": "Get Email Info",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5680,
+        4032
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "dGViRbmdTOfuOGCE",
+          "name": "AutoCount MCP Header Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-email-ok",
+              "leftValue": "={{ Boolean($json.to_email) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "108749be-cfe4-43be-a0f4-dd76f873458c",
+      "name": "If Email Info OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5904,
+        4032
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Config').first().json.mcp_base_url }}/xero/invoice/pdf?doc_no={{ encodeURIComponent($json.doc_no) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "1aee42e7-e786-4504-b8c9-0db63fe81ebb",
+      "name": "Fetch Email PDF (Button)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        6128,
+        3936
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "dGViRbmdTOfuOGCE",
+          "name": "AutoCount MCP Header Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $('Get Email Info').item.json.to_email }}",
+        "subject": "={{ $('Get Email Info').item.json.subject }}",
+        "message": "={{ $('Get Email Info').item.json.html_body }}",
+        "options": {
+          "appendAttribution": false,
+          "attachmentsUi": {
+            "attachmentsBinary": [
+              {}
+            ]
+          }
+        }
+      },
+      "id": "f8d52339-192b-4cec-b3fa-04629385c3b7",
+      "name": "Send Gmail (Button)",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        6352,
+        3936
+      ],
+      "webhookId": "fe3add95-c04e-4a40-a5e2-1301dac4571d",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "1cgqZvx3YO2JtpL9",
+          "name": "apppaydevteam@gmail.com"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Parse Button Click').item.json.chat_id }}",
+        "text": "=\u2705 Invoice PDF Sent\n\n\u2022 Invoice: {{ $('Get Email Info').item.json.doc_no }}\n\u2022 To: {{ $('Get Email Info').item.json.to_email }}\n\u2022 Attachment: {{ $('Get Email Info').item.json.doc_no }}.pdf\n\u2022 Gmail ID: {{ $json.id }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "0743a25b-14c2-4e0e-b6a1-90d3f3d10505",
+      "name": "Telegram Email Button Sent",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        6640,
+        3936
+      ],
+      "webhookId": "6765b86e-3f14-4a54-b883-868ba54d12cc",
+      "credentials": {
+        "telegramApi": {
+          "id": "PmJxIUfwHQwZemEV",
+          "name": "Xero MCP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Parse Button Click').item.json.chat_id }}",
+        "text": "={{ ($json.error || '').includes('No email address') ? '\ud83d\udce7 ' + $json.error + '\\n\\nReply with their email (e.g. \"Email ' + $('Parse Button Click').item.json.doc_no + ' to name@company.com\") and I\\'ll send it right away.' : '\u26a0\ufe0f Cannot send email: ' + ($json.error || 'Unknown error') }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "e5bec005-af9f-491a-88c5-1460afe7b11e",
+      "name": "Telegram Email Error",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        6128,
+        4128
+      ],
+      "webhookId": "cdd63091-e671-48ee-8804-c5e18b39b244",
+      "credentials": {
+        "telegramApi": {
+          "id": "PmJxIUfwHQwZemEV",
+          "name": "Xero MCP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "headerAuth",
+        "options": {},
+        "serverTransport": "httpStreamable",
+        "endpointUrl": "={{ $('Config').first().json.mcp_base_url }}/xero/mcp/destructive"
+      },
+      "id": "96cbb6cd-d4ae-40d0-93b8-83898140cfd1",
+      "name": "Xero MCP (Destructive)",
+      "type": "@n8n/n8n-nodes-langchain.mcpClientTool",
+      "typeVersion": 1.4,
+      "position": [
+        6960,
+        5296
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "dGViRbmdTOfuOGCE",
+          "name": "AutoCount MCP Header Auth"
+        }
+      },
+      "disabled": false
+    },
+    {
+      "parameters": {
+        "resource": "callback",
+        "queryId": "={{ $json.callback_query_id }}",
+        "additionalFields": {}
+      },
+      "id": "277624ba-a675-4006-a623-6ecdd84dfa92",
+      "name": "Answer Callback",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        5456,
+        4128
+      ],
+      "webhookId": "6a3b6a52-7520-4416-b034-d004e9e81df7",
+      "credentials": {
+        "telegramApi": {
+          "id": "PmJxIUfwHQwZemEV",
+          "name": "Xero MCP"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "editMessageText",
+        "chatId": "={{ $json.chat_id }}",
+        "messageId": "={{ $json.message_id }}",
+        "text": "={{ $json.message_text || 'Processed.' }}",
+        "additionalFields": {}
+      },
+      "id": "468af81c-d6ee-4170-b251-08135d8a8912",
+      "name": "Clear Preview Buttons",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        5904,
+        4896
+      ],
+      "webhookId": "41cb8af7-1baf-4ed2-b266-060497ed5999",
+      "credentials": {
+        "telegramApi": {
+          "id": "PmJxIUfwHQwZemEV",
+          "name": "Xero MCP"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-is-do-btn",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "do",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2785c39e-e056-464f-8bd8-01c9dcfc2701",
+      "name": "If DO Button?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5680,
+        4608
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Config').first().json.mcp_base_url }}/xero/invoice/pdf?doc_no={{ encodeURIComponent($json.doc_no) }}&format=do",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "f015c7d9-c9e3-42db-b80a-0213732dc805",
+      "name": "Fetch DO PDF",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5904,
+        4320
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "dGViRbmdTOfuOGCE",
+          "name": "AutoCount MCP Header Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "sendDocument",
+        "chatId": "={{ $('Parse Button Click').item.json.chat_id }}",
+        "binaryData": true,
+        "additionalFields": {}
+      },
+      "id": "5da12051-c311-460f-8d60-92738b61cd88",
+      "name": "Telegram Send DO PDF",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        6128,
+        4320
+      ],
+      "webhookId": "56000696-57b8-425a-bdf7-a5722cea773c",
+      "credentials": {
+        "telegramApi": {
+          "id": "PmJxIUfwHQwZemEV",
+          "name": "Xero MCP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.message.chat.id }}",
+        "text": "\u23f3 Working on it...",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_notification": true
+        }
+      },
+      "id": "a909dc1e-9167-4fe5-8e8c-55694cf2b149",
+      "name": "Telegram Working Message",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        5232,
+        4992
+      ],
+      "webhookId": "ad858e3c-a865-4281-acaf-dc45cb1405dc",
+      "credentials": {
+        "telegramApi": {
+          "id": "PmJxIUfwHQwZemEV",
+          "name": "Xero MCP"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "deleteMessage",
+        "chatId": "={{ $('Telegram Trigger').first().json.message?.chat?.id || $('Telegram Trigger').first().json.callback_query?.message?.chat?.id }}",
+        "messageId": "={{ $('Telegram Working Message').first().json.result.message_id }}"
+      },
+      "id": "72ee3930-0107-450b-8ed0-fff1d76c83d9",
+      "name": "Delete Working Message",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        8272,
+        5072
+      ],
+      "webhookId": "dce82a6e-6db3-47d6-b992-77cee9509d0c",
+      "credentials": {
+        "telegramApi": {
+          "id": "PmJxIUfwHQwZemEV",
+          "name": "Xero MCP"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-is-party-saved",
+              "leftValue": "={{ ['contact_save_customer', 'contact_save_supplier'].includes($json.tool) && $json.status === 'SUCCEEDED' && Boolean($json.accNo) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4ded72d0-9f12-4672-9ef5-2b338ee2c310",
+      "name": "If Party Saved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6128,
+        4896
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\nconst chatId = $('Parse Button Click').first().json.chat_id;\nconst kind = d.tool === 'contact_save_customer' ? 'customer' : 'supplier';\nreturn [{ json: {\n  chat_id: chatId,\n  auto_prompt: `System update: The new ${kind} was just approved and saved with code ${d.accNo}. If the user had a pending invoice, quotation, or purchase order in our recent conversation, prepare that document draft now (with dry_run=true) using code ${d.accNo} and show the preview with [[APPROVE|<draft_id>]]. Otherwise, just briefly ask what they would like to do next.`\n}}];"
+      },
+      "id": "0c060292-6671-4193-afac-33e03a8e343f",
+      "name": "Build Follow-up Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6352,
+        4896
       ]
     }
   ],
+  "pinData": {},
   "connections": {
     "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Button Click?": {
+      "main": [
+        [
+          {
+            "node": "Parse Button Click",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram Typing",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Telegram Working Message",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Button Click": {
+      "main": [
+        [
+          {
+            "node": "If Email Button?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Answer Callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Commit or Cancel Draft": {
+      "main": [
+        [
+          {
+            "node": "Telegram Button Result",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "If Sales Doc Created?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "If Party Saved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Sales Doc Created?": {
+      "main": [
+        [
+          {
+            "node": "Fetch Created PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Created PDF": {
+      "main": [
+        [
+          {
+            "node": "Telegram Send PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Window Buffer Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Parse Agent Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Agent Output": {
+      "main": [
+        [
+          {
+            "node": "If Needs Approval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Needs Approval": {
+      "main": [
+        [
+          {
+            "node": "Telegram Approval Buttons",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "If Send PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Send PDF": {
+      "main": [
+        [
+          {
+            "node": "Fetch Invoice PDF",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Invoice PDF": {
+      "main": [
+        [
+          {
+            "node": "Send Gmail with PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Gmail with PDF": {
+      "main": [
+        [
+          {
+            "node": "Telegram Confirm PDF Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Is Button Click?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Email Button?": {
+      "main": [
+        [
+          {
+            "node": "Get Email Info",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "If DO Button?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Email Info": {
+      "main": [
+        [
+          {
+            "node": "If Email Info OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Email Info OK?": {
+      "main": [
+        [
+          {
+            "node": "Fetch Email PDF (Button)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Telegram Email Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Email PDF (Button)": {
+      "main": [
+        [
+          {
+            "node": "Send Gmail (Button)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Gmail (Button)": {
+      "main": [
+        [
+          {
+            "node": "Telegram Email Button Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If DO Button?": {
+      "main": [
+        [
+          {
+            "node": "Fetch DO PDF",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Commit or Cancel Draft",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Clear Preview Buttons",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch DO PDF": {
+      "main": [
+        [
+          {
+            "node": "Telegram Send DO PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Reply": {
+      "main": [
+        [
+          {
+            "node": "Delete Working Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Approval Buttons": {
+      "main": [
+        [
+          {
+            "node": "Delete Working Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram Confirm PDF Sent": {
+      "main": [
+        [
+          {
+            "node": "Delete Working Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If Party Saved?": {
+      "main": [
+        [
+          {
+            "node": "Build Follow-up Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Follow-up Prompt": {
       "main": [
         [
           {
@@ -76,7 +1434,7 @@
         ]
       ]
     },
-    "Xero MCP Read": {
+    "Xero MCP (Read)": {
       "ai_tool": [
         [
           {
@@ -87,20 +1445,30 @@
         ]
       ]
     },
-    "AI Agent": {
-      "main": [
+    "Xero MCP (Write)": {
+      "ai_tool": [
         [
           {
-            "node": "Telegram Reply",
-            "type": "main",
+            "node": "AI Agent",
+            "type": "ai_tool",
             "index": 0
           }
         ]
       ]
     }
   },
-  "active": false,
+  "active": true,
   "settings": {
-    "executionOrder": "v1"
-  }
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "001cd542-4082-4310-8448-4075ded227b1",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "6532a48468c4a9a923fbabd9a61ccb3bb484126b0c90054d5dc490b469303049"
+  },
+  "nodeGroups": [],
+  "id": "kMhZqIXW2UUpNuus",
+  "tags": []
 }

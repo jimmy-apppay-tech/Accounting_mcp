@@ -431,6 +431,51 @@ def report_ageing(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
     return client.request("GET", endpoint, params=params)
 
 
+def report_profit_and_loss(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
+    params = {k: args[k] for k in ("fromDate", "toDate") if args.get(k)}
+    return client.request("GET", "/Reports/ProfitAndLoss", params=params or None)
+
+
+def report_balance_sheet(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
+    params = {"date": args["date"]} if args.get("date") else None
+    return client.request("GET", "/Reports/BalanceSheet", params=params)
+
+
+_ENTITY_TRANSITIONS: dict[str, dict[str, list[str]]] = {
+    "invoice": {
+        "DRAFT": ["SUBMITTED", "AUTHORISED", "DELETED"],
+        "SUBMITTED": ["AUTHORISED", "DRAFT", "DELETED"],
+        "AUTHORISED": ["PAID", "VOIDED"],
+    },
+    "bill": {
+        "DRAFT": ["SUBMITTED", "AUTHORISED", "DELETED"],
+        "SUBMITTED": ["AUTHORISED", "DRAFT", "DELETED"],
+        "AUTHORISED": ["PAID", "VOIDED"],
+    },
+    "journal": {"DRAFT": ["POSTED"], "POSTED": []},
+    "payment": {"AUTHORISED": ["DELETED"]},
+}
+
+
+def get_schema(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
+    """Return valid tax codes, chart of accounts, and allowed state transitions for an entity."""
+    entity = str(args.get("entity", "invoice")).lower()
+    tax_rates = client.request("GET", "/TaxRates").get("TaxRates", [])
+    accounts = client.request("GET", "/Accounts").get("Accounts", [])
+    return {
+        "entity": entity,
+        "tax_codes": [
+            {"name": t.get("Name"), "tax_type": t.get("TaxType"), "rate": t.get("EffectiveRate")}
+            for t in tax_rates
+        ],
+        "accounts": [
+            {"code": a.get("Code"), "name": a.get("Name"), "type": a.get("Type")}
+            for a in accounts
+        ],
+        "state_transitions": _ENTITY_TRANSITIONS.get(entity, {}),
+    }
+
+
 READ_TOOLS = {
     "setup_view_company_profile": setup_view_company_profile,
     "setup_find_lookup_data": setup_find_lookup_data,
@@ -461,4 +506,7 @@ READ_TOOLS = {
     "report_sales_summary": report_sales_summary,
     "report_purchase_summary": report_purchase_summary,
     "report_ageing": report_ageing,
+    "report_profit_and_loss": report_profit_and_loss,
+    "report_balance_sheet": report_balance_sheet,
+    "get_schema": get_schema,
 }

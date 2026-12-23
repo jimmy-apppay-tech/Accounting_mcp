@@ -22,6 +22,7 @@ from schemas import TOOL_SCHEMAS  # noqa: E402
 from tenants import get_tenant_mapping, save_tenant_mapping  # noqa: E402
 from tool_schemas import TOOL_SCHEMAS  # noqa: E402
 from tools_read import EXCLUDED_TOOLS, READ_TOOLS, UnsupportedError  # noqa: E402
+from tools_destructive import DESTRUCTIVE_TOOLS  # noqa: E402
 from tools_write import WRITE_TOOLS  # noqa: E402
 from xero_client import XeroClient  # noqa: E402
 
@@ -137,8 +138,8 @@ class XeroGatewayMiddleware:
         if method != "POST":
             await self.app(scope, receive, send)
             return
-        is_xero_path = path in ("/xero/mcp/read", "/xero/mcp/write")
-        if path not in ("/mcp/read", "/mcp/write") and not is_xero_path:
+        is_xero_path = path in ("/xero/mcp/read", "/xero/mcp/write", "/xero/mcp/destructive")
+        if path not in ("/mcp/read", "/mcp/write", "/mcp/destructive") and not is_xero_path:
             await self.app(scope, receive, send)
             return
 
@@ -227,7 +228,7 @@ class XeroGatewayMiddleware:
         req_id = req.get("id")
         method = req.get("method")
         params = req.get("params") or {}
-        tool_map = READ_TOOLS if path == "/mcp/read" else WRITE_TOOLS
+        tool_map = READ_TOOLS if path == "/mcp/read" else (DESTRUCTIVE_TOOLS if path == "/mcp/destructive" else WRITE_TOOLS)
 
         if method == "initialize":
             return {

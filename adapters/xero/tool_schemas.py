@@ -54,6 +54,8 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     "report_sales_summary": {"description": "Generate server-computed sales summary report", "inputSchema": _obj({})},
     "report_purchase_summary": {"description": "Generate server-computed purchase summary report", "inputSchema": _obj({})},
     "report_ageing": {"description": "Generate Aged Receivables or Aged Payables report", "inputSchema": _obj({"party_type": {"type": "string", "enum": ["customer", "supplier"]}, "as_of": {"type": "string", "description": "YYYY-MM-DD"}})},
+    "report_profit_and_loss": {"description": "Generate Xero Profit & Loss report", "inputSchema": _obj({"fromDate": {"type": "string", "description": "YYYY-MM-DD"}, "toDate": {"type": "string", "description": "YYYY-MM-DD"}})},
+    "report_balance_sheet": {"description": "Generate Xero Balance Sheet report", "inputSchema": _obj({"date": {"type": "string", "description": "YYYY-MM-DD"}})},
     # Write tools (16)
     "setup_save_tax_entity": {"description": "Create or update a Xero tax rate", "inputSchema": _obj({"name": {"type": "string"}, "tax_type": {"type": "string"}, "components": {"type": "array"}, **_WRITE_SAFETY}, ["name"])},
     "contact_save_customer": {"description": "Create or update a Xero customer", "inputSchema": _obj({"company_name": {"type": "string"}, "code": {"type": "string"}, "email": {"type": "string"}, "currency_code": {"type": "string"}, "contact_id": {"type": "string"}, **_WRITE_SAFETY}, ["company_name"])},
@@ -71,4 +73,9 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     "ledger_edit_journal_entry": {"description": "Edit a manual journal entry", "inputSchema": _obj({"doc_no": {"type": "string"}, "narration": {"type": "string"}, "lines": {"type": "array"}, "updated_date_utc": {"type": "string"}, **_WRITE_SAFETY}, ["doc_no"])},
     "ledger_create_settlement": {"description": "Allocate a credit note to an invoice", "inputSchema": _obj({"credit_note_id": {"type": "string"}, "invoice_id": {"type": "string"}, "amount": {"type": "number"}, **_WRITE_SAFETY}, ["credit_note_id", "invoice_id", "amount"])},
     "ledger_edit_settlement": {"description": "Reverse and recreate a credit note allocation", "inputSchema": _obj({"credit_note_id": {"type": "string"}, "allocation_id": {"type": "string"}, "invoice_id": {"type": "string"}, "amount": {"type": "number"}, **_WRITE_SAFETY}, ["credit_note_id", "allocation_id", "invoice_id", "amount"])},
+    # Destructive tools (4)
+    "sales_cancel_document": {"description": "Void/delete a sales invoice, quotation, or credit note", "inputSchema": _obj({"doc_no": {"type": "string"}, "type": {"type": "string", "enum": ["invoice", "quotation", "credit_note"]}, **_WRITE_SAFETY}, ["doc_no"])},
+    "purchase_cancel_document": {"description": "Void/delete a purchase order, bill, or supplier credit note", "inputSchema": _obj({"doc_no": {"type": "string"}, "type": {"type": "string", "enum": ["invoice", "order", "return"]}, **_WRITE_SAFETY}, ["doc_no"])},
+    "payment_cancel_voucher": {"description": "Delete/void a payment or bank transaction", "inputSchema": _obj({"voucher_no": {"type": "string"}, "type": {"type": "string", "enum": ["payment", "bank_transaction"]}, **_WRITE_SAFETY}, ["voucher_no"])},
+    "ledger_cancel_journal_entry": {"description": "Void a manual journal entry", "inputSchema": _obj({"doc_no": {"type": "string"}, **_WRITE_SAFETY}, ["doc_no"])},
 }

@@ -12,7 +12,7 @@ from tools_read import EXCLUDED_TOOLS, READ_TOOLS, UnsupportedError
 
 
 def test_read_tools_count():
-    assert len(READ_TOOLS) == 29
+    assert len(READ_TOOLS) == 32
 
 
 def test_excluded_tools_count():
