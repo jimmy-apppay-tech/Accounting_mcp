@@ -42,7 +42,7 @@ def setup_save_tax_entity(client: XeroClient, args: dict[str, Any]) -> dict[str,
     if preview := _verify_or_preview("setup_save_tax_entity", args, f"Save tax rate {args.get('name')}"):
         return preview
     payload = {"TaxRates": [{"Name": args["name"], "TaxType": args.get("tax_type"), "TaxComponents": args.get("components", [])}]}
-    return client.request("POST", "/TaxRates", json_body=payload)
+    return client.request("POST", "/TaxRates", body=payload)
 
 
 def _save_contact(client: XeroClient, tool: str, args: dict[str, Any], is_customer: bool) -> dict[str, Any]:
@@ -58,7 +58,7 @@ def _save_contact(client: XeroClient, tool: str, args: dict[str, Any], is_custom
     }
     if args.get("contact_id"):
         body["ContactID"] = args["contact_id"]
-    return client.request("POST", "/Contacts", json_body={"Contacts": [body]})
+    return client.request("POST", "/Contacts", body={"Contacts": [body]})
 
 
 def contact_save_customer(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
@@ -80,7 +80,7 @@ def stock_save_product(client: XeroClient, args: dict[str, Any]) -> dict[str, An
     }
     if args.get("price") is not None:
         item["SalesDetails"] = {"UnitPrice": args["price"]}
-    return client.request("POST", "/Items", json_body={"Items": [item]})
+    return client.request("POST", "/Items", body={"Items": [item]})
 
 
 def _sales_endpoint(doc_type: str) -> tuple[str, str]:
@@ -106,7 +106,7 @@ def sales_create_document(client: XeroClient, args: dict[str, Any]) -> dict[str,
         doc["Type"] = "ACCREC"
     elif doc_type == "credit_note":
         doc["Type"] = "ACCRECCREDIT"
-    return client.request("POST", endpoint, json_body={root: [doc]})
+    return client.request("POST", endpoint, body={root: [doc]})
 
 
 def sales_edit_document(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
@@ -124,7 +124,7 @@ def sales_edit_document(client: XeroClient, args: dict[str, Any]) -> dict[str, A
         doc["CreditNoteID"] = existing.get("CreditNoteID", doc_no)
     else:
         doc["InvoiceID"] = existing.get("InvoiceID", doc_no)
-    return client.request("POST", f"{endpoint}/{doc_no}", json_body={root: [doc]})
+    return client.request("POST", f"{endpoint}/{doc_no}", body={root: [doc]})
 
 
 def sales_set_quotation_status(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
@@ -132,7 +132,7 @@ def sales_set_quotation_status(client: XeroClient, args: dict[str, Any]) -> dict
     status = args["status"]
     if preview := _verify_or_preview("sales_set_quotation_status", args, f"Set quotation {doc_no} status to {status}"):
         return preview
-    return client.request("POST", f"/Quotes/{doc_no}", json_body={"Quotes": [{"QuoteID": doc_no, "Status": status}]})
+    return client.request("POST", f"/Quotes/{doc_no}", body={"Quotes": [{"QuoteID": doc_no, "Status": status}]})
 
 
 def _purchase_endpoint(doc_type: str) -> tuple[str, str]:
@@ -158,7 +158,7 @@ def purchase_create_document(client: XeroClient, args: dict[str, Any]) -> dict[s
         doc["Type"] = "ACCPAY"
     elif doc_type == "return":
         doc["Type"] = "ACCPAYCREDIT"
-    return client.request("POST", endpoint, json_body={root: [doc]})
+    return client.request("POST", endpoint, body={root: [doc]})
 
 
 def purchase_edit_document(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
@@ -176,7 +176,7 @@ def purchase_edit_document(client: XeroClient, args: dict[str, Any]) -> dict[str
         doc["CreditNoteID"] = existing.get("CreditNoteID", doc_no)
     else:
         doc["InvoiceID"] = existing.get("InvoiceID", doc_no)
-    return client.request("POST", f"{endpoint}/{doc_no}", json_body={root: [doc]})
+    return client.request("POST", f"{endpoint}/{doc_no}", body={root: [doc]})
 
 
 def purchase_set_order_status(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
@@ -184,7 +184,7 @@ def purchase_set_order_status(client: XeroClient, args: dict[str, Any]) -> dict[
     status = args["status"]
     if preview := _verify_or_preview("purchase_set_order_status", args, f"Set purchase order {doc_no} status to {status}"):
         return preview
-    return client.request("POST", f"/PurchaseOrders/{doc_no}", json_body={"PurchaseOrders": [{"PurchaseOrderID": doc_no, "Status": status}]})
+    return client.request("POST", f"/PurchaseOrders/{doc_no}", body={"PurchaseOrders": [{"PurchaseOrderID": doc_no, "Status": status}]})
 
 
 def payment_create_voucher(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
@@ -198,14 +198,14 @@ def payment_create_voucher(client: XeroClient, args: dict[str, Any]) -> dict[str
             "BankAccount": {"Code": args["bank_account_code"]},
             "LineItems": args.get("lines", []),
         }
-        return client.request("POST", "/BankTransactions", json_body={"BankTransactions": [tx]})
+        return client.request("POST", "/BankTransactions", body={"BankTransactions": [tx]})
     payment = {
         "Invoice": {"InvoiceNumber": args["invoice_no"]},
         "Account": {"Code": args["bank_account_code"]},
         "Date": args.get("date"),
         "Amount": args["amount"],
     }
-    return client.request("POST", "/Payments", json_body={"Payments": [payment]})
+    return client.request("POST", "/Payments", body={"Payments": [payment]})
 
 
 def payment_edit_voucher(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
@@ -218,14 +218,14 @@ def payment_edit_voucher(client: XeroClient, args: dict[str, Any]) -> dict[str, 
     existing = (client.request("GET", f"/BankTransactions/{voucher_no}").get("BankTransactions") or [{}])[0]
     _check_concurrency(existing, args)
     tx = {"BankTransactionID": existing.get("BankTransactionID", voucher_no), "LineItems": args.get("lines", existing.get("LineItems", []))}
-    return client.request("POST", f"/BankTransactions/{voucher_no}", json_body={"BankTransactions": [tx]})
+    return client.request("POST", f"/BankTransactions/{voucher_no}", body={"BankTransactions": [tx]})
 
 
 def ledger_create_journal_entry(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
     if preview := _verify_or_preview("ledger_create_journal_entry", args, f"Create manual journal: {args.get('narration')}"):
         return preview
     journal = {"Narration": args["narration"], "Date": args.get("date"), "JournalLines": args.get("lines", [])}
-    return client.request("POST", "/ManualJournals", json_body={"ManualJournals": [journal]})
+    return client.request("POST", "/ManualJournals", body={"ManualJournals": [journal]})
 
 
 def ledger_edit_journal_entry(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
@@ -235,14 +235,14 @@ def ledger_edit_journal_entry(client: XeroClient, args: dict[str, Any]) -> dict[
     existing = (client.request("GET", f"/ManualJournals/{doc_no}").get("ManualJournals") or [{}])[0]
     _check_concurrency(existing, args)
     journal = {"ManualJournalID": existing.get("ManualJournalID", doc_no), "Narration": args.get("narration", existing.get("Narration")), "JournalLines": args.get("lines", existing.get("JournalLines", []))}
-    return client.request("POST", f"/ManualJournals/{doc_no}", json_body={"ManualJournals": [journal]})
+    return client.request("POST", f"/ManualJournals/{doc_no}", body={"ManualJournals": [journal]})
 
 
 def ledger_create_settlement(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
     if preview := _verify_or_preview("ledger_create_settlement", args, f"Allocate credit note {args.get('credit_note_id')} to invoice {args.get('invoice_id')}"):
         return preview
     alloc = {"Invoice": {"InvoiceID": args["invoice_id"]}, "Amount": args["amount"]}
-    return client.request("PUT", f"/CreditNotes/{args['credit_note_id']}/Allocations", json_body={"Allocations": [alloc]})
+    return client.request("PUT", f"/CreditNotes/{args['credit_note_id']}/Allocations", body={"Allocations": [alloc]})
 
 
 def ledger_edit_settlement(client: XeroClient, args: dict[str, Any]) -> dict[str, Any]:
@@ -250,7 +250,7 @@ def ledger_edit_settlement(client: XeroClient, args: dict[str, Any]) -> dict[str
         return preview
     client.request("DELETE", f"/CreditNotes/{args['credit_note_id']}/Allocations/{args['allocation_id']}")
     alloc = {"Invoice": {"InvoiceID": args["invoice_id"]}, "Amount": args["amount"]}
-    return client.request("PUT", f"/CreditNotes/{args['credit_note_id']}/Allocations", json_body={"Allocations": [alloc]})
+    return client.request("PUT", f"/CreditNotes/{args['credit_note_id']}/Allocations", body={"Allocations": [alloc]})
 
 
 WRITE_TOOLS = {
