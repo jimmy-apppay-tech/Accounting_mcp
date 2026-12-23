@@ -117,6 +117,35 @@ class XeroClient:
                     with self._lock:
                         self._refresh_tokens()
                     continue
+                raise
+
+    def request_pdf(self, path: str) -> bytes:
+        url = f"{API_BASE}{path}"
+        for attempt in range(2):
+            with self._lock:
+                token = self._tokens["access_token"]
+                tenant_id = self._tokens["tenant_id"]
+            headers = {
+                "Authorization": f"Bearer {token}",
+                "Xero-tenant-id": tenant_id,
+                "Accept": "application/pdf",
+            }
+            req = urllib.request.Request(url, headers=headers, method="GET")
+            try:
+                with urllib.request.urlopen(req, timeout=25) as resp:
+                    return resp.read()
+            except urllib.error.HTTPError as e:
+                if e.code == 401 and attempt == 0:
+                    with self._lock:
+                        self._refresh_tokens()
+                    continue
+                raise
+        raise RuntimeError("Failed to fetch PDF from Xero")
+            except urllib.error.HTTPError as e:
+                if e.code == 401 and attempt == 0:
+                    with self._lock:
+                        self._refresh_tokens()
+                    continue
                 err_body = e.read().decode("utf-8", errors="replace")
                 raise RuntimeError(f"Xero API {e.code}: {err_body}") from e
 
