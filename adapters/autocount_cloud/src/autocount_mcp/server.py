@@ -869,13 +869,20 @@ def create_app(
         if action == "ageing":
             res = await resolved_adapter.report_ageing("customer", today)
             b = res["buckets"]
+            tot = res["total_outstanding"]
+            hint = (
+                "All invoices are settled!"
+                if tot <= 0
+                else f"Tip: Ask \"Who owes us RM{tot:,.2f}?\" to see the open invoices."
+            )
             text = (
-                f"Customer ageing as of {today}:\n\n"
+                f"📊 Customer Ageing (as of {today})\n\n"
                 f"• Current: RM{b['current']:,.2f}\n"
                 f"• 1–30 days: RM{b['30d']:,.2f}\n"
                 f"• 31–60 days: RM{b['60d']:,.2f}\n"
                 f"• 90+ days: RM{b['90d_plus']:,.2f}\n\n"
-                f"Total outstanding: RM{res['total_outstanding']:,.2f}"
+                f"💰 Total Outstanding: RM{tot:,.2f}\n"
+                f"💡 {hint}"
             )
             return JSONResponse({"text": text})
         if action == "products":
@@ -888,8 +895,9 @@ def create_app(
                 name = p.get("productName") or ""
                 price = float(p.get("price") or 0)
                 unit = p.get("unit") or "UNIT"
-                lines.append(f"{idx}. {code} — {name}, RM{price:,.2f} / {unit}")
-            text = "Products:\n\n" + ("\n".join(lines) if lines else "No products found.")
+                lines.append(f"{idx}. {code} — {name} (RM{price:,.2f} / {unit})")
+            body = "\n".join(lines) if lines else "No products found."
+            text = f"📦 Products & Prices ({len(lines)} items)\n\n{body}\n\n💡 Tip: Say \"Check stock for C0F-01\" for live quantities."
             return JSONResponse({"text": text})
         if action == "sales_summary":
             month_start = today[:7] + "-01"
@@ -897,23 +905,26 @@ def create_app(
             purch = await resolved_adapter.report_purchase_summary(month_start, today)
             s_tot = float(sales["totals"]["final_total"])
             p_tot = float(purch["totals"]["final_total"])
+            net = s_tot - p_tot
+            trend = "📈" if net >= 0 else "📉"
             text = (
-                f"Summary ({today[:7]}):\n\n"
+                f"🧾 Monthly Summary ({today[:7]})\n\n"
                 f"• Sales: RM{s_tot:,.2f}\n"
                 f"• Purchases: RM{p_tot:,.2f}\n"
-                f"• Net: RM{(s_tot - p_tot):,.2f}"
+                f"{trend} Net: RM{net:,.2f}\n\n"
+                f"💡 Tip: Ask \"Break down sales by customer\" for details."
             )
             return JSONResponse({"text": text})
         if action == "audit":
             entries = audit_logger.query(limit=10)
             if not entries:
-                return JSONResponse({"text": "No audit log entries recorded yet."})
+                return JSONResponse({"text": "📋 Recent Audit Log\n\nNo entries recorded yet since the last server restart."})
             lines = [
                 f"• {e['timestamp'][:16].replace('T', ' ')} | {e['tool_name']} | {e['outcome']}"
                 + (f" ({e['doc_no']})" if e.get("doc_no") else "")
                 for e in entries
             ]
-            return JSONResponse({"text": "Recent Audit Log:\n\n" + "\n".join(lines)})
+            return JSONResponse({"text": "📋 Recent Audit Log\n\n" + "\n".join(lines)})
         return JSONResponse({"text": f"Unknown quick action: {action}"}, status_code=400)
 
     routes = [
