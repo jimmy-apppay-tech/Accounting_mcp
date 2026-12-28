@@ -2134,7 +2134,7 @@ class AutoCountCloudAdapter(AccountingAdapter):
                     })
                     seen.add(key)
             payload["knockOffList"] = existing_ko
-            return await self._request("PUT", "/payment", json=payload)
+            return await self._request("PUT", "/payment", json_body=payload)
         return await self._create_document("/knockoffentry", h, enriched_lines)
 
     async def edit_settlement(
