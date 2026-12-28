@@ -552,20 +552,30 @@ class AutoCountCloudAdapter(AccountingAdapter):
     async def view_sales_document_settlements(
         self, doc_type: str, doc_no: str
     ) -> dict[str, Any]:
-        if doc_type not in ("invoice", "credit_note"):
+        dt = doc_type.strip().lower()
+        if dt in ("receipt", "payment", "or", "pv"):
+            path = "/payment/knockoffdetails"
+        elif dt in ("invoice", "credit_note"):
+            path = f"{SALES_VIEW_ENDPOINTS[dt]}/knockoffdetails"
+        else:
             raise ValueError("doc_type must be 'invoice' or 'credit_note'.")
-        path = f"{SALES_VIEW_ENDPOINTS[doc_type]}/knockoffdetails"
         data = await self._request("GET", path, params={"docNo": doc_no})
-        return _strip_fields(data, BASE64_FIELDS)
+        cleaned = _strip_fields(data, BASE64_FIELDS)
+        return {"docNo": doc_no, "knockOffDetails": cleaned} if isinstance(cleaned, list) else cleaned
 
     async def view_purchase_document_settlements(
         self, doc_type: str, doc_no: str
     ) -> dict[str, Any]:
-        if doc_type not in ("invoice", "return"):
+        dt = doc_type.strip().lower()
+        if dt in ("payment", "receipt", "pv", "or"):
+            path = "/payment/knockoffdetails"
+        elif dt in ("invoice", "return"):
+            path = f"{PURCHASE_VIEW_ENDPOINTS[dt]}/knockoffdetails"
+        else:
             raise ValueError("doc_type must be 'invoice' or 'return'.")
-        path = f"{PURCHASE_VIEW_ENDPOINTS[doc_type]}/knockoffdetails"
         data = await self._request("GET", path, params={"docNo": doc_no})
-        return _strip_fields(data, BASE64_FIELDS)
+        cleaned = _strip_fields(data, BASE64_FIELDS)
+        return {"docNo": doc_no, "knockOffDetails": cleaned} if isinstance(cleaned, list) else cleaned
 
     async def find_payment_vouchers(
         self,
@@ -643,7 +653,7 @@ class AutoCountCloudAdapter(AccountingAdapter):
     ) -> dict[str, Any]:
         flt: dict[str, Any] = {}
         if date_flt := _build_date_filter(date_from, date_to):
-            flt["docDate"] = date_flt
+            flt["date"] = date_flt
         if doc_no:
             flt["docNo"] = doc_no
         if account_no:
