@@ -2081,7 +2081,7 @@ class AutoCountCloudAdapter(AccountingAdapter):
                     if isinstance(raw_out, dict)
                     else []
                 )
-                out_map: dict[str, float] = {}
+                out_map: dict[str, tuple[float, str]] = {}
                 for it in items:
                     if not isinstance(it, dict):
                         continue
@@ -2093,8 +2093,9 @@ class AutoCountCloudAdapter(AccountingAdapter):
                         amt = it.get("outstandingAmount")
                     if amt is None and it.get("amount") is not None:
                         amt = max(0.0, abs(float(it.get("amount") or 0)) - abs(float(it.get("knockOffAmount") or 0)))
+                    src_type = str(it.get("sourceType") or it.get("docType") or "").strip().upper()
                     if amt is not None:
-                        out_map[dno] = float(amt)
+                        out_map[dno] = (float(amt), src_type)
                 positive_reqs = [float(r.get("knockOffAmount") or 0) for r in enriched_lines if float(r.get("knockOffAmount") or 0) > 0]
                 fallback_req = positive_reqs[0] if positive_reqs else None
                 for row in enriched_lines:
@@ -2105,7 +2106,9 @@ class AutoCountCloudAdapter(AccountingAdapter):
                             "(already knocked off, or recorded as a direct Cash Book entry)"
                         )
                     else:
-                        avail = out_map[dno]
+                        avail, src_type = out_map[dno]
+                        if src_type:
+                            row["docType"] = src_type[:2]
                         req = float(row.get("knockOffAmount") or 0)
                         if avail <= 0:
                             missing.append(f"{row.get('docNo')} has RM0.00 outstanding (already settled/knocked off)")
