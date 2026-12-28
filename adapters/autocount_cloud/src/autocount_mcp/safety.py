@@ -71,9 +71,11 @@ class WriteGuard:
         *,
         secret_key: str,
         ttl_seconds: int = DEFAULT_TOKEN_TTL_SECONDS,
+        force_draft_only: bool = False,
     ) -> None:
         self._secret = secret_key.encode("utf-8")
         self._ttl = ttl_seconds
+        self.force_draft_only = force_draft_only
         self._operations: dict[str, dict[str, Any]] = {}
         self._consumed_tokens: set[str] = set()
         self._drafts: dict[str, dict[str, Any]] = {}

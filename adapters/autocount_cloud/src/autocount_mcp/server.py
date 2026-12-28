@@ -768,7 +768,7 @@ def create_app(
     )
     audit_logger = AuditLogger()
     read_mcp = create_mcp_server(resolved_adapter, audit_logger=audit_logger)
-    write_guard = WriteGuard(secret_key=cfg.mcp_api_key)
+    write_guard = WriteGuard(secret_key=cfg.mcp_api_key, force_draft_only=True)
     write_mcp = create_write_mcp_server(resolved_adapter, write_guard)
     destructive_mcp = create_destructive_mcp_server(resolved_adapter, write_guard)
 

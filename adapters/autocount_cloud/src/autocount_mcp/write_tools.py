@@ -43,7 +43,10 @@ async def _execute_guarded_write(
     dry_run: bool,
     confirmation_token: str | None,
     fn: Callable[[], Awaitable[dict[str, Any]]],
+    from_approve_endpoint: bool = False,
 ) -> dict[str, Any]:
+    if getattr(guard, "force_draft_only", False) and not from_approve_endpoint:
+        dry_run = True
     if dry_run:
         if payload.get("action", "create") == "create":
             sw_path = _DOC_PATH_MAP.get((tool_name, str(payload.get("type") or ""))) or _SIMPLE_PATH_MAP.get(tool_name)
@@ -825,5 +828,6 @@ async def execute_draft(
         dry_run=False,
         confirmation_token=token,
         fn=fn,
+        from_approve_endpoint=True,
     )
     return {"tool": tool_name, **result}
