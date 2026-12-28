@@ -1665,6 +1665,7 @@ class AutoCountCloudAdapter(AccountingAdapter):
 
         # Look up valid payment methods from AutoCount to match exact casing/code
         matched_method: str | None = None
+        valid_pm_map: dict[str, str] = {}
         try:
             pm_res = await self.find_lookup_data("payment_method", page=1, limit=50)
             pm_rows = pm_res.get("data", [])
@@ -1672,9 +1673,9 @@ class AutoCountCloudAdapter(AccountingAdapter):
                 pm_name = str(row.get("paymentMethod") or "").strip()
                 if not pm_name:
                     continue
+                valid_pm_map[pm_name.lower()] = pm_name
                 if method_hint and pm_name.lower() == method_hint.lower():
                     matched_method = pm_name
-                    break
                 if not matched_method and h["journalType"] == "CASH" and "cash" in pm_name.lower():
                     matched_method = pm_name
                 if not matched_method and h["journalType"] == "BANK" and "bank" in pm_name.lower():
@@ -1706,10 +1707,14 @@ class AutoCountCloudAdapter(AccountingAdapter):
         if not p_details:
             p_details = [{}]
         for pd in p_details:
-            if not pd.get("paymentMethod"):
+            raw_pm = str(pd.get("paymentMethod") or "").strip()
+            if not raw_pm:
                 pd["paymentMethod"] = matched_method or ("CASH" if h["journalType"] == "CASH" else "BANK")
-            elif matched_method and str(pd["paymentMethod"]).lower() == matched_method.lower():
-                pd["paymentMethod"] = matched_method
+            elif valid_pm_map:
+                if raw_pm.lower() in valid_pm_map:
+                    pd["paymentMethod"] = valid_pm_map[raw_pm.lower()]
+                elif matched_method:
+                    pd["paymentMethod"] = matched_method
             if pd.get("paymentAmt") is None and total_amt > 0:
                 pd["paymentAmt"] = total_amt
 
