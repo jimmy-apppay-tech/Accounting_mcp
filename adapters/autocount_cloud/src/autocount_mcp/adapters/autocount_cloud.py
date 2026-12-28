@@ -2056,6 +2056,54 @@ class AutoCountCloudAdapter(AccountingAdapter):
                 missing.append(f"line {idx} docNo")
             if not row.get("docType"):
                 missing.append(f"line {idx} docType (e.g. IV, OR, CN, PI, PV)")
+
+        if h.get("accNo") and enriched_lines and not missing:
+            try:
+                raw_out = await self._request(
+                    "GET",
+                    "/knockoffentry/outstandingtransactions",
+                    params={"accNo": h["accNo"], "docDate": h["docDate"]},
+                )
+                items = (
+                    raw_out
+                    if isinstance(raw_out, list)
+                    else (raw_out.get("items") or raw_out.get("data") or raw_out.get("results") or [])
+                    if isinstance(raw_out, dict)
+                    else []
+                )
+                out_map: dict[str, float] = {}
+                for it in items:
+                    if not isinstance(it, dict):
+                        continue
+                    dno = str(it.get("docNo") or it.get("DocNo") or "").strip().upper()
+                    if not dno:
+                        continue
+                    amt = it.get("outstanding")
+                    if amt is None:
+                        amt = it.get("Outstanding")
+                    if amt is None:
+                        amt = it.get("outstandingAmount")
+                    if amt is None:
+                        amt = it.get("OutstandingAmount")
+                    if amt is not None:
+                        out_map[dno] = float(amt)
+                if out_map:
+                    for row in enriched_lines:
+                        dno = str(row.get("docNo") or "").strip().upper()
+                        if dno not in out_map:
+                            missing.append(f"{row.get('docNo')} has RM0.00 outstanding (already settled/knocked off)")
+                        else:
+                            avail = out_map[dno]
+                            req = float(row.get("knockOffAmount") or 0)
+                            if avail <= 0:
+                                missing.append(f"{row.get('docNo')} has RM0.00 outstanding (already settled/knocked off)")
+                            elif req > avail + 1e-6:
+                                missing.append(
+                                    f"{row.get('docNo')} knockOffAmount ({req:.2f}) exceeds outstanding ({avail:.2f})"
+                                )
+            except Exception:
+                pass
+
         return h, enriched_lines, missing
 
     async def create_settlement(
