@@ -960,6 +960,24 @@ def create_app(
         api_key=cfg.mcp_api_key,
         destructive_api_key=cfg.mcp_destructive_api_key,
     )
+
+    class AccloudPrefixMiddleware:
+        def __init__(self, app):
+            self.app = app
+
+        async def __call__(self, scope, receive, send):
+            if scope["type"] in ("http", "websocket"):
+                path = scope.get("path", "")
+                if path == "/accloud" or path.startswith("/accloud/"):
+                    new_path = path[len("/accloud"):] or "/"
+                    scope = {**scope, "path": new_path}
+                    if "raw_path" in scope and isinstance(scope["raw_path"], (bytes, bytearray)):
+                        raw = scope["raw_path"]
+                        if raw.startswith(b"/accloud"):
+                            scope["raw_path"] = raw[len(b"/accloud"):] or b"/"
+            await self.app(scope, receive, send)
+
+    app.add_middleware(AccloudPrefixMiddleware)
     return app
 
 
