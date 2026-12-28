@@ -2122,7 +2122,7 @@ class AutoCountCloudAdapter(AccountingAdapter):
             pay_doc_no = header_pay_doc or str(payment_lines[0]["docNo"])
             existing = await self._request("GET", "/payment", params={"docNo": pay_doc_no})
             payload = dict(existing) if isinstance(existing, dict) else {}
-            payload.setdefault("docNo", pay_doc_no)
+            payload["docNo"] = pay_doc_no
             existing_ko = list(payload.get("knockOffList") or [])
             seen = {(str(x.get("docNo") or "").upper(), str(x.get("docType") or "").upper()) for x in existing_ko if isinstance(x, dict)}
             for tgt in target_lines:
