@@ -870,21 +870,19 @@ def create_app(
             res = await resolved_adapter.report_ageing("customer", today)
             b = res["buckets"]
             tot = res["total_outstanding"]
-            hint = (
-                "All invoices are settled!"
-                if tot <= 0
-                else f"Tip: Ask \"Who owes us RM{tot:,.2f}?\" to see the open invoices."
-            )
             text = (
-                f"📊 Customer Ageing (as of {today})\n\n"
+                f"Customer Ageing (as of {today})\n\n"
                 f"• Current: RM{b['current']:,.2f}\n"
                 f"• 1–30 days: RM{b['30d']:,.2f}\n"
                 f"• 31–60 days: RM{b['60d']:,.2f}\n"
                 f"• 90+ days: RM{b['90d_plus']:,.2f}\n\n"
-                f"💰 Total Outstanding: RM{tot:,.2f}\n"
-                f"💡 {hint}"
+                f"Total Outstanding: RM{tot:,.2f}"
             )
-            return JSONResponse({"text": text})
+            return JSONResponse({
+                "text": text,
+                "button_text": "See Open Invoices" if tot > 0 else "",
+                "button_callback": "ask:Who owes us and which invoices are open?" if tot > 0 else "",
+            })
         if action == "products":
             res = await resolved_adapter.find_products(page=1, limit=20)
             rows = res.get("data") or []
@@ -897,8 +895,12 @@ def create_app(
                 unit = p.get("unit") or "UNIT"
                 lines.append(f"{idx}. {code} — {name} (RM{price:,.2f} / {unit})")
             body = "\n".join(lines) if lines else "No products found."
-            text = f"📦 Products & Prices ({len(lines)} items)\n\n{body}\n\n💡 Tip: Say \"Check stock for C0F-01\" for live quantities."
-            return JSONResponse({"text": text})
+            text = f"Products & Prices ({len(lines)} items)\n\n{body}"
+            return JSONResponse({
+                "text": text,
+                "button_text": "Check Stock Balances" if lines else "",
+                "button_callback": "ask:Check stock balances for our products" if lines else "",
+            })
         if action == "sales_summary":
             month_start = today[:7] + "-01"
             sales = await resolved_adapter.report_sales_summary(month_start, today)
@@ -906,15 +908,17 @@ def create_app(
             s_tot = float(sales["totals"]["final_total"])
             p_tot = float(purch["totals"]["final_total"])
             net = s_tot - p_tot
-            trend = "📈" if net >= 0 else "📉"
             text = (
-                f"🧾 Monthly Summary ({today[:7]})\n\n"
+                f"Monthly Summary ({today[:7]})\n\n"
                 f"• Sales: RM{s_tot:,.2f}\n"
                 f"• Purchases: RM{p_tot:,.2f}\n"
-                f"{trend} Net: RM{net:,.2f}\n\n"
-                f"💡 Tip: Ask \"Break down sales by customer\" for details."
+                f"• Net: RM{net:,.2f}"
             )
-            return JSONResponse({"text": text})
+            return JSONResponse({
+                "text": text,
+                "button_text": "Break Down Sales by Customer",
+                "button_callback": f"ask:Break down sales by customer for {today[:7]}",
+            })
         if action == "audit":
             entries = audit_logger.query(limit=10)
             if not entries:
