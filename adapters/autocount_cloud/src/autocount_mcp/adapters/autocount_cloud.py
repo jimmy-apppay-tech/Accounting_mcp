@@ -2081,7 +2081,7 @@ class AutoCountCloudAdapter(AccountingAdapter):
                     if isinstance(raw_out, dict)
                     else []
                 )
-                out_map: dict[str, tuple[float, str]] = {}
+                out_map: dict[str, tuple[float, str, float]] = {}
                 for it in items:
                     if not isinstance(it, dict):
                         continue
@@ -2091,12 +2091,14 @@ class AutoCountCloudAdapter(AccountingAdapter):
                     amt = it.get("outstanding")
                     if amt is None:
                         amt = it.get("outstandingAmount")
+                    raw_amt = float(it.get("amount") or 0)
+                    sign = -1.0 if raw_amt < 0 else 1.0
                     if amt is None and it.get("amount") is not None:
-                        amt = max(0.0, abs(float(it.get("amount") or 0)) - abs(float(it.get("knockOffAmount") or 0)))
+                        amt = max(0.0, abs(raw_amt) - abs(float(it.get("knockOffAmount") or 0)))
                     src_type = str(it.get("sourceType") or it.get("docType") or "").strip().upper()
                     if amt is not None:
-                        out_map[dno] = (float(amt), src_type)
-                positive_reqs = [float(r.get("knockOffAmount") or 0) for r in enriched_lines if float(r.get("knockOffAmount") or 0) > 0]
+                        out_map[dno] = (abs(float(amt)), src_type, sign)
+                positive_reqs = [abs(float(r.get("knockOffAmount") or 0)) for r in enriched_lines if abs(float(r.get("knockOffAmount") or 0)) > 0]
                 fallback_req = positive_reqs[0] if positive_reqs else None
                 for row in enriched_lines:
                     dno = str(row.get("docNo") or "").strip().upper()
@@ -2106,24 +2108,27 @@ class AutoCountCloudAdapter(AccountingAdapter):
                             "(already knocked off, or recorded as a direct Cash Book entry)"
                         )
                     else:
-                        avail, src_type = out_map[dno]
+                        avail, src_type, sign = out_map[dno]
                         if src_type:
                             row["docType"] = src_type[:2]
-                        req = float(row.get("knockOffAmount") or 0)
+                        req_abs = abs(float(row.get("knockOffAmount") or 0))
                         if avail <= 0:
                             missing.append(f"{row.get('docNo')} has RM0.00 outstanding (already settled/knocked off)")
-                        elif req <= 0:
-                            row["knockOffAmount"] = min(avail, fallback_req) if fallback_req else avail
-                        elif req > avail + 1e-6:
+                        elif req_abs <= 0:
+                            amt_abs = min(avail, fallback_req) if fallback_req else avail
+                            row["knockOffAmount"] = sign * amt_abs
+                        elif req_abs > avail + 1e-6:
                             missing.append(
-                                f"{row.get('docNo')} knockOffAmount ({req:.2f}) exceeds outstanding ({avail:.2f})"
+                                f"{row.get('docNo')} knockOffAmount ({req_abs:.2f}) exceeds outstanding ({avail:.2f})"
                             )
+                        else:
+                            row["knockOffAmount"] = sign * req_abs
             except Exception:
                 pass
 
         for idx, row in enumerate(enriched_lines, start=1):
-            if row.get("docNo") and row.get("docType") and float(row.get("knockOffAmount") or 0) <= 0 and not missing:
-                missing.append(f"line {idx} ({row.get('docNo')}) knockOffAmount must be > 0")
+            if row.get("docNo") and row.get("docType") and abs(float(row.get("knockOffAmount") or 0)) <= 0 and not missing:
+                missing.append(f"line {idx} ({row.get('docNo')}) knockOffAmount must be non-zero")
 
         return h, enriched_lines, missing
 
