@@ -2072,6 +2072,13 @@ class AutoCountCloudAdapter(AccountingAdapter):
             if not row.get("docType"):
                 missing.append(f"line {idx} docType (e.g. IV, OR, CN, PI, PV)")
 
+        header_src = next(
+            (str(h.get(k)).strip() for k in ("paymentDocNo", "sourceDocNo", "docNo") if h.get(k) and str(h.get(k)).strip().upper().startswith(("OR", "PV", "CN"))),
+            None,
+        )
+        if header_src and not any(str(r.get("docNo") or "").strip().upper() == header_src.upper() for r in enriched_lines):
+            enriched_lines.append({"docNo": header_src, "docType": header_src[:2].upper()})
+
         if h.get("accNo") and enriched_lines and not missing:
             try:
                 raw_out = await self._request(
@@ -2134,6 +2141,12 @@ class AutoCountCloudAdapter(AccountingAdapter):
         for idx, row in enumerate(enriched_lines, start=1):
             if row.get("docNo") and row.get("docType") and abs(float(row.get("knockOffAmount") or 0)) <= 0 and not missing:
                 missing.append(f"line {idx} ({row.get('docNo')}) knockOffAmount must be non-zero")
+        if enriched_lines and not missing:
+            net_sum = sum(float(r.get("knockOffAmount") or 0) for r in enriched_lines)
+            if abs(net_sum) > 0.01:
+                missing.append(
+                    f"settlement lines do not balance (net {net_sum:+.2f}); include both the invoice and the receipt/credit note"
+                )
 
         return h, enriched_lines, missing
 
