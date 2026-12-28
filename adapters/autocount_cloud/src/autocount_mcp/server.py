@@ -47,7 +47,7 @@ class MCPAuthMiddleware:
         # /messages/ requires a 128-bit session_id issued by authenticated /sse;
         # older n8n SSE clients omit auth headers on follow-up POST /messages/ calls.
         if not path.startswith(
-            ("/mcp", "/sse", "/write/sse", "/destructive/sse", "/invoice/", "/drafts")
+            ("/mcp", "/sse", "/write/sse", "/destructive/sse", "/invoice/", "/drafts", "/quick/")
         ):
             await self.app(scope, receive, send)
             return
@@ -862,6 +862,59 @@ def create_app(
         )
         return JSONResponse({"status": "CANCELLED", "draft_id": draft_id, "existed": cancelled})
 
+    async def quick_action(request: Request) -> JSONResponse:
+        action = request.path_params["action"].strip().lower()
+        today = date.today().isoformat()
+        if action == "ageing":
+            res = await resolved_adapter.report_ageing("customer", today)
+            b = res["buckets"]
+            text = (
+                f"Customer ageing as of {today}:\n\n"
+                f"• Current: RM{b['current']:,.2f}\n"
+                f"• 1–30 days: RM{b['30d']:,.2f}\n"
+                f"• 31–60 days: RM{b['60d']:,.2f}\n"
+                f"• 90+ days: RM{b['90d_plus']:,.2f}\n\n"
+                f"Total outstanding: RM{res['total_outstanding']:,.2f}"
+            )
+            return JSONResponse({"text": text})
+        if action == "products":
+            res = await resolved_adapter.find_products(page=1, limit=20)
+            rows = res.get("data") or []
+            lines = []
+            for idx, r in enumerate(rows, start=1):
+                p = r.get("product") if isinstance(r.get("product"), dict) else r
+                code = p.get("productCode") or ""
+                name = p.get("productName") or ""
+                price = float(p.get("price") or 0)
+                unit = p.get("unit") or "UNIT"
+                lines.append(f"{idx}. {code} — {name}, RM{price:,.2f} / {unit}")
+            text = "Products:\n\n" + ("\n".join(lines) if lines else "No products found.")
+            return JSONResponse({"text": text})
+        if action == "sales_summary":
+            month_start = today[:7] + "-01"
+            sales = await resolved_adapter.report_sales_summary(month_start, today)
+            purch = await resolved_adapter.report_purchase_summary(month_start, today)
+            s_tot = float(sales["totals"]["final_total"])
+            p_tot = float(purch["totals"]["final_total"])
+            text = (
+                f"Summary ({today[:7]}):\n\n"
+                f"• Sales: RM{s_tot:,.2f}\n"
+                f"• Purchases: RM{p_tot:,.2f}\n"
+                f"• Net: RM{(s_tot - p_tot):,.2f}"
+            )
+            return JSONResponse({"text": text})
+        if action == "audit":
+            entries = audit_logger.query(limit=10)
+            if not entries:
+                return JSONResponse({"text": "No audit log entries recorded yet."})
+            lines = [
+                f"• {e['timestamp'][:16].replace('T', ' ')} | {e['tool_name']} | {e['outcome']}"
+                + (f" ({e['doc_no']})" if e.get("doc_no") else "")
+                for e in entries
+            ]
+            return JSONResponse({"text": "Recent Audit Log:\n\n" + "\n".join(lines)})
+        return JSONResponse({"text": f"Unknown quick action: {action}"}, status_code=400)
+
     routes = [
         *read_http.routes,
         *read_sse.routes,
@@ -871,6 +924,7 @@ def create_app(
         *destructive_sse.routes,
         Route("/drafts/{draft_id}/approve", approve_draft, methods=["POST"]),
         Route("/drafts/{draft_id}/cancel", cancel_draft, methods=["POST"]),
+        Route("/quick/{action}", quick_action, methods=["GET"]),
     ]
     app = Starlette(routes=routes, lifespan=_lifespan)
     try:
