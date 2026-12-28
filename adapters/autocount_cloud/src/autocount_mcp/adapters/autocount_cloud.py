@@ -2080,27 +2080,27 @@ class AutoCountCloudAdapter(AccountingAdapter):
                         continue
                     amt = it.get("outstanding")
                     if amt is None:
-                        amt = it.get("Outstanding")
-                    if amt is None:
                         amt = it.get("outstandingAmount")
-                    if amt is None:
-                        amt = it.get("OutstandingAmount")
+                    if amt is None and it.get("amount") is not None:
+                        amt = max(0.0, abs(float(it.get("amount") or 0)) - abs(float(it.get("knockOffAmount") or 0)))
                     if amt is not None:
                         out_map[dno] = float(amt)
-                if out_map:
-                    for row in enriched_lines:
-                        dno = str(row.get("docNo") or "").strip().upper()
-                        if dno not in out_map:
+                for row in enriched_lines:
+                    dno = str(row.get("docNo") or "").strip().upper()
+                    if dno not in out_map:
+                        missing.append(
+                            f"{row.get('docNo')} has RM0.00 unapplied balance in AutoCount knock-off list "
+                            "(already knocked off, or recorded as a direct Cash Book entry)"
+                        )
+                    else:
+                        avail = out_map[dno]
+                        req = float(row.get("knockOffAmount") or 0)
+                        if avail <= 0:
                             missing.append(f"{row.get('docNo')} has RM0.00 outstanding (already settled/knocked off)")
-                        else:
-                            avail = out_map[dno]
-                            req = float(row.get("knockOffAmount") or 0)
-                            if avail <= 0:
-                                missing.append(f"{row.get('docNo')} has RM0.00 outstanding (already settled/knocked off)")
-                            elif req > avail + 1e-6:
-                                missing.append(
-                                    f"{row.get('docNo')} knockOffAmount ({req:.2f}) exceeds outstanding ({avail:.2f})"
-                                )
+                        elif req > avail + 1e-6:
+                            missing.append(
+                                f"{row.get('docNo')} knockOffAmount ({req:.2f}) exceeds outstanding ({avail:.2f})"
+                            )
             except Exception:
                 pass
 
@@ -2112,30 +2112,6 @@ class AutoCountCloudAdapter(AccountingAdapter):
         lines: list[dict[str, Any]],
     ) -> dict[str, Any]:
         h, enriched_lines, _ = await self.prepare_settlement(header, lines)
-        payment_lines = [ln for ln in enriched_lines if str(ln.get("docType") or "").upper() in ("OR", "PV")]
-        target_lines = [ln for ln in enriched_lines if str(ln.get("docType") or "").upper() not in ("OR", "PV")]
-        header_pay_doc = next(
-            (str(h.get(k)).strip() for k in ("paymentDocNo", "sourceDocNo", "docNo") if h.get(k) and str(h.get(k)).strip().upper().startswith(("OR", "PV"))),
-            None,
-        )
-        if (payment_lines or header_pay_doc) and target_lines:
-            pay_doc_no = header_pay_doc or str(payment_lines[0]["docNo"])
-            existing = await self._request("GET", "/payment", params={"docNo": pay_doc_no})
-            payload = dict(existing) if isinstance(existing, dict) else {}
-            payload["docNo"] = pay_doc_no
-            existing_ko = list(payload.get("knockOffList") or [])
-            seen = {(str(x.get("docNo") or "").upper(), str(x.get("docType") or "").upper()) for x in existing_ko if isinstance(x, dict)}
-            for tgt in target_lines:
-                key = (str(tgt.get("docNo") or "").upper(), str(tgt.get("docType") or "").upper())
-                if key not in seen:
-                    existing_ko.append({
-                        "docNo": tgt["docNo"],
-                        "docType": tgt["docType"],
-                        "knockOffAmount": float(tgt.get("knockOffAmount") or 0),
-                    })
-                    seen.add(key)
-            payload["knockOffList"] = existing_ko
-            return await self._request("PUT", "/payment", json_body=payload)
         return await self._create_document("/knockoffentry", h, enriched_lines)
 
     async def edit_settlement(
