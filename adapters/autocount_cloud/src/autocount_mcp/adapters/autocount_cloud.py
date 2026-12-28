@@ -2112,6 +2112,25 @@ class AutoCountCloudAdapter(AccountingAdapter):
         lines: list[dict[str, Any]],
     ) -> dict[str, Any]:
         h, enriched_lines, _ = await self.prepare_settlement(header, lines)
+        payment_lines = [ln for ln in enriched_lines if str(ln.get("docType") or "").upper() in ("OR", "PV")]
+        target_lines = [ln for ln in enriched_lines if str(ln.get("docType") or "").upper() not in ("OR", "PV")]
+        if payment_lines and target_lines:
+            pay_doc_no = str(payment_lines[0]["docNo"])
+            existing = await self._request("GET", "/payment", params={"docNo": pay_doc_no})
+            payload = dict(existing.get("master", existing)) if isinstance(existing, dict) else {}
+            existing_ko = list(payload.get("knockOffList") or [])
+            seen = {(str(x.get("docNo") or "").upper(), str(x.get("docType") or "").upper()) for x in existing_ko if isinstance(x, dict)}
+            for tgt in target_lines:
+                key = (str(tgt.get("docNo") or "").upper(), str(tgt.get("docType") or "").upper())
+                if key not in seen:
+                    existing_ko.append({
+                        "docNo": tgt["docNo"],
+                        "docType": tgt["docType"],
+                        "knockOffAmount": float(tgt.get("knockOffAmount") or 0),
+                    })
+                    seen.add(key)
+            payload["knockOffList"] = existing_ko
+            return await self._request("PUT", "/payment", json=payload)
         return await self._create_document("/knockoffentry", h, enriched_lines)
 
     async def edit_settlement(
