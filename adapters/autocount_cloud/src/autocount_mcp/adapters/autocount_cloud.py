@@ -2085,6 +2085,8 @@ class AutoCountCloudAdapter(AccountingAdapter):
                         amt = max(0.0, abs(float(it.get("amount") or 0)) - abs(float(it.get("knockOffAmount") or 0)))
                     if amt is not None:
                         out_map[dno] = float(amt)
+                positive_reqs = [float(r.get("knockOffAmount") or 0) for r in enriched_lines if float(r.get("knockOffAmount") or 0) > 0]
+                fallback_req = positive_reqs[0] if positive_reqs else None
                 for row in enriched_lines:
                     dno = str(row.get("docNo") or "").strip().upper()
                     if dno not in out_map:
@@ -2097,12 +2099,18 @@ class AutoCountCloudAdapter(AccountingAdapter):
                         req = float(row.get("knockOffAmount") or 0)
                         if avail <= 0:
                             missing.append(f"{row.get('docNo')} has RM0.00 outstanding (already settled/knocked off)")
+                        elif req <= 0:
+                            row["knockOffAmount"] = min(avail, fallback_req) if fallback_req else avail
                         elif req > avail + 1e-6:
                             missing.append(
                                 f"{row.get('docNo')} knockOffAmount ({req:.2f}) exceeds outstanding ({avail:.2f})"
                             )
             except Exception:
                 pass
+
+        for idx, row in enumerate(enriched_lines, start=1):
+            if row.get("docNo") and row.get("docType") and float(row.get("knockOffAmount") or 0) <= 0 and not missing:
+                missing.append(f"line {idx} ({row.get('docNo')}) knockOffAmount must be > 0")
 
         return h, enriched_lines, missing
 
