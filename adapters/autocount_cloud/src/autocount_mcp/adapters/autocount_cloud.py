@@ -2114,8 +2114,12 @@ class AutoCountCloudAdapter(AccountingAdapter):
         h, enriched_lines, _ = await self.prepare_settlement(header, lines)
         payment_lines = [ln for ln in enriched_lines if str(ln.get("docType") or "").upper() in ("OR", "PV")]
         target_lines = [ln for ln in enriched_lines if str(ln.get("docType") or "").upper() not in ("OR", "PV")]
-        if payment_lines and target_lines:
-            pay_doc_no = str(payment_lines[0]["docNo"])
+        header_pay_doc = next(
+            (str(h.get(k)).strip() for k in ("paymentDocNo", "sourceDocNo", "docNo") if h.get(k) and str(h.get(k)).strip().upper().startswith(("OR", "PV"))),
+            None,
+        )
+        if (payment_lines or header_pay_doc) and target_lines:
+            pay_doc_no = header_pay_doc or str(payment_lines[0]["docNo"])
             existing = await self._request("GET", "/payment", params={"docNo": pay_doc_no})
             payload = dict(existing.get("master", existing)) if isinstance(existing, dict) else {}
             existing_ko = list(payload.get("knockOffList") or [])
