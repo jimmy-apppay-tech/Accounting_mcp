@@ -94,6 +94,7 @@ class XeroGatewayMiddleware:
         self._gate = ApprovalGate()
         self._drafts: dict[str, tuple[Any, dict[str, Any]]] = {}
         self._bridge_urls: dict[str, str] = {}
+        self._sse_queues: dict[str, asyncio.Queue[bytes]] = {}
 
     def _get_client(self) -> XeroClient:
         if self._client is None:
@@ -156,7 +157,11 @@ class XeroGatewayMiddleware:
             return
 
         if method == "GET" and path in ("/desktop/mcp/read", "/desktop/mcp/write"):
-            sse_data = f"event: endpoint\ndata: {path}\n\n".encode("utf-8")
+            import uuid
+            sid = uuid.uuid4().hex
+            q: asyncio.Queue[bytes] = asyncio.Queue()
+            self._sse_queues[sid] = q
+            sse_data = f"event: endpoint\ndata: {path}?session_id={sid}\n\n".encode("utf-8")
             await send({
                 "type": "http.response.start",
                 "status": 200,
@@ -169,10 +174,15 @@ class XeroGatewayMiddleware:
             await send({"type": "http.response.body", "body": sse_data, "more_body": True})
             try:
                 while True:
-                    await asyncio.sleep(15)
-                    await send({"type": "http.response.body", "body": b": ping\n\n", "more_body": True})
+                    try:
+                        msg = await asyncio.wait_for(q.get(), timeout=15)
+                        await send({"type": "http.response.body", "body": msg, "more_body": True})
+                    except asyncio.TimeoutError:
+                        await send({"type": "http.response.body", "body": b": ping\n\n", "more_body": True})
             except Exception:
                 pass
+            finally:
+                self._sse_queues.pop(sid, None)
             return
 
         if method != "POST":
@@ -197,6 +207,10 @@ class XeroGatewayMiddleware:
                         break
                 resp = self._handle_desktop_bridge(bridge_url, body)
                 raw = json.dumps(resp).encode("utf-8")
+                qs = parse_qs(scope.get("query_string", b"").decode("latin1"))
+                sid = (qs.get("session_id") or [None])[0]
+                if sid and sid in self._sse_queues:
+                    await self._sse_queues[sid].put(f"event: message\ndata: {raw.decode('utf-8')}\n\n".encode("utf-8"))
                 await send({
                     "type": "http.response.start",
                     "status": 200,
