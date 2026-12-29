@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlencode
+from urllib.request import Request, urlopen
 
 _XERO_DIR = str(Path(__file__).resolve().parents[1] / "adapters" / "xero")
 if _XERO_DIR not in sys.path:
@@ -91,6 +92,7 @@ class XeroGatewayMiddleware:
         self._client: XeroClient | None = None
         self._gate = ApprovalGate()
         self._drafts: dict[str, tuple[Any, dict[str, Any]]] = {}
+        self._bridge_urls: dict[str, str] = {}
 
     def _get_client(self) -> XeroClient:
         if self._client is None:
@@ -135,6 +137,23 @@ class XeroGatewayMiddleware:
             await send({"type": "http.response.body", "body": body})
             return
 
+        if method == "POST" and path == "/register-bridge":
+            raw_body = b""
+            while True:
+                msg = await receive()
+                raw_body += msg.get("body", b"")
+                if not msg.get("more_body"):
+                    break
+            data = json.loads(raw_body.decode("utf-8") or "{}")
+            cid = str(data.get("company_id") or "AED_DEMO")
+            url = str(data.get("url") or "").rstrip("/")
+            if url:
+                self._bridge_urls[cid] = url
+            raw = json.dumps({"ok": True, "company_id": cid, "url": url}).encode("utf-8")
+            await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(raw)).encode("latin1"))]})
+            await send({"type": "http.response.body", "body": raw})
+            return
+
         if method != "POST":
             await self.app(scope, receive, send)
             return
@@ -145,7 +164,24 @@ class XeroGatewayMiddleware:
 
         headers = {k.decode("latin1").lower(): v.decode("latin1") for k, v in scope.get("headers", [])}
         company_id = headers.get("x-company-id")
+        bridge_url = self._bridge_urls.get(company_id or "") or os.getenv("AUTOCOUNT_BRIDGE_URL", "").rstrip("/")
         if not is_xero_path and not _is_xero_tenant(company_id):
+            if bridge_url and (company_id in ("autocount_desktop", "AED_DEMO") or company_id in self._bridge_urls):
+                body = b""
+                while True:
+                    msg = await receive()
+                    body += msg.get("body", b"")
+                    if not msg.get("more_body"):
+                        break
+                resp = self._handle_desktop_bridge(bridge_url, body)
+                raw = json.dumps(resp).encode("utf-8")
+                await send({
+                    "type": "http.response.start",
+                    "status": 200,
+                    "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(raw)).encode("latin1"))],
+                })
+                await send({"type": "http.response.body", "body": raw})
+                return
             await self.app(scope, receive, send)
             return
 
@@ -166,6 +202,41 @@ class XeroGatewayMiddleware:
             "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(raw)).encode("latin1"))],
         })
         await send({"type": "http.response.body", "body": raw})
+
+    def _handle_desktop_bridge(self, bridge_url: str, body: bytes) -> dict[str, Any]:
+        req = json.loads(body.decode("utf-8") or "{}")
+        req_id = req.get("id")
+        method = req.get("method")
+        params = req.get("params") or {}
+
+        if method == "tools/list":
+            tools = [
+                {"name": "health", "description": "Check AutoCount Desktop bridge health", "inputSchema": {"type": "object", "properties": {}}},
+                {"name": "list_debtors", "description": "List debtors/customers from AutoCount Desktop", "inputSchema": {"type": "object", "properties": {}}},
+                {"name": "list_items", "description": "List stock items/products from AutoCount Desktop", "inputSchema": {"type": "object", "properties": {}}},
+                {"name": "list_invoices", "description": "List invoices from AutoCount Desktop", "inputSchema": {"type": "object", "properties": {}}},
+            ]
+            return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": tools}}
+
+        if method == "tools/call":
+            tool_name = params.get("name", "")
+            endpoint_map = {
+                "health": "/health",
+                "list_debtors": "/debtors",
+                "list_items": "/items",
+                "list_invoices": "/invoices",
+            }
+            endpoint = endpoint_map.get(tool_name)
+            if not endpoint:
+                return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Unknown desktop tool: {tool_name}"}}
+            try:
+                with urlopen(Request(f"{bridge_url}{endpoint}", method="GET"), timeout=15) as r:
+                    data = r.read().decode("utf-8")
+                return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": data}]}}
+            except Exception as e:
+                return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": str(e)}}
+
+        return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Unsupported method: {method}"}}
 
     def _handle_oauth_or_tenant(
         self, path: str, query_string: bytes
