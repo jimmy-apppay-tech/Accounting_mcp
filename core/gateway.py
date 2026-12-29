@@ -209,6 +209,20 @@ class XeroGatewayMiddleware:
         method = req.get("method")
         params = req.get("params") or {}
 
+        if method == "initialize":
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "autocount-desktop-bridge", "version": "1.0.0"},
+                },
+            }
+
+        if method == "notifications/initialized":
+            return {"jsonrpc": "2.0", "id": req_id, "result": {}}
+
         if method == "tools/list":
             tools = [
                 {"name": "health", "description": "Check AutoCount Desktop bridge health", "inputSchema": {"type": "object", "properties": {}}},
@@ -311,6 +325,20 @@ class XeroGatewayMiddleware:
                     "capabilities": {"tools": {}},
                 },
             }
+
+        if method == "initialize":
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "autocount-desktop-bridge", "version": "1.0.0"},
+                },
+            }
+
+        if method == "notifications/initialized":
+            return {"jsonrpc": "2.0", "id": req_id, "result": {}}
 
         if method == "tools/list":
             tools = [
