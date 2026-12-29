@@ -278,16 +278,73 @@ class XeroGatewayMiddleware:
                         "required": ["acc_no", "company_name"],
                     },
                 },
+                {
+                    "name": "create_item",
+                    "description": "Create a new stock item/product in AutoCount Desktop via SDK",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "item_code": {"type": "string"},
+                            "description": {"type": "string"},
+                            "uom": {"type": "string", "description": "Base UOM (default UNIT)"},
+                            "price": {"type": "number", "description": "Standard selling price"},
+                        },
+                        "required": ["item_code", "description"],
+                    },
+                },
+                {
+                    "name": "create_sales_order",
+                    "description": "Create a Sales Order (SO) in AutoCount Desktop via SDK",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "debtor_code": {"type": "string"},
+                            "items": {"type": "array", "items": {"type": "object", "properties": {"item_code": {"type": "string"}, "qty": {"type": "number"}, "unit_price": {"type": "number"}}}},
+                        },
+                        "required": ["debtor_code", "items"],
+                    },
+                },
+                {
+                    "name": "create_delivery_order",
+                    "description": "Create a Delivery Order (DO) in AutoCount Desktop via SDK",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "debtor_code": {"type": "string"},
+                            "items": {"type": "array", "items": {"type": "object", "properties": {"item_code": {"type": "string"}, "qty": {"type": "number"}, "unit_price": {"type": "number"}}}},
+                        },
+                        "required": ["debtor_code", "items"],
+                    },
+                },
+                {
+                    "name": "create_invoice",
+                    "description": "Create an Invoice (IV) in AutoCount Desktop via SDK",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "debtor_code": {"type": "string"},
+                            "items": {"type": "array", "items": {"type": "object", "properties": {"item_code": {"type": "string"}, "qty": {"type": "number"}, "unit_price": {"type": "number"}}}},
+                        },
+                        "required": ["debtor_code", "items"],
+                    },
+                },
             ]
             return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": tools}}
 
         if method == "tools/call":
             tool_name = params.get("name", "")
             args = params.get("arguments") or {}
-            if tool_name == "create_debtor":
+            write_endpoints = {
+                "create_debtor": "/debtors",
+                "create_item": "/items",
+                "create_sales_order": "/sales-orders",
+                "create_delivery_order": "/delivery-orders",
+                "create_invoice": "/invoices",
+            }
+            if tool_name in write_endpoints:
                 try:
                     req_obj = Request(
-                        f"{bridge_url}/debtors",
+                        f"{bridge_url}{write_endpoints[tool_name]}",
                         data=json.dumps(args).encode("utf-8"),
                         headers={"Content-Type": "application/json"},
                         method="POST",

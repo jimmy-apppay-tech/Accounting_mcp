@@ -17,3 +17,10 @@ xero_tokens.json
 
 # Node
 node_modules/
+
+# AutoCount Desktop local DLLs & build artifacts
+adapters/autocount_desktop/libs/
+adapters/autocount_desktop/bridge/dist/
+adapters/autocount_desktop/bridge/dist_net48/
+adapters/autocount_desktop/bridge/bin/
+adapters/autocount_desktop/bridge/obj/

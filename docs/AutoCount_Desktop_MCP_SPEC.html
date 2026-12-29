@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AutoCount Desktop MCP Spec</title>
+<style>
+  :root {
+    --bg: #f8fafc;
+    --sidebar: #ffffff;
+    --card: #ffffff;
+    --card-hover: #f7fee7;
+    --border: #e2e8f0;
+    --text: #1e293b;
+    --muted: #64748b;
+    --accent: #65a30d;
+    --accent-bg: #ecfccb;
+    --read-bg: #ecfccb;
+    --read-fg: #3f6212;
+    --write-bg: #fef3c7;
+    --write-fg: #92400e;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); display: flex; min-height: 100vh; }
+  .sidebar { width: 195px; background: var(--sidebar); border-right: 1px solid var(--border); padding: 18px 12px; flex-shrink: 0; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+  .brand { font-size: 1rem; font-weight: 700; padding: 0 10px 16px; border-bottom: 1px solid var(--border); margin-bottom: 16px; color: #0f172a; }
+  .brand small { display: block; font-weight: 400; font-size: 0.75rem; color: var(--muted); margin-top: 2px; }
+  .nav-label { font-size: 0.7rem; font-weight: 700; letter-spacing: 0.08em; color: var(--muted); padding: 0 10px 8px; text-transform: uppercase; }
+  .nav-item { display: flex; justify-content: space-between; align-items: center; width: 100%; background: none; border: none; color: var(--muted); padding: 9px 12px; border-radius: 8px; cursor: pointer; font-size: 0.88rem; text-align: left; margin-bottom: 2px; }
+  .nav-item:hover { background: var(--card); color: var(--text); }
+  .nav-item.active { background: var(--accent-bg); color: #0f172a; font-weight: 600; }
+  .nav-count { font-size: 0.78rem; color: var(--muted); }
+  .nav-item.active .nav-count { color: var(--accent); }
+  .nav-divider { height: 1px; background: var(--border); margin: 14px 10px; }
+  .main { flex: 1; min-width: 0; padding: 24px 28px; }
+  .header-row { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+  h1 { margin: 0; font-size: 1.6rem; color: #0f172a; }
+  .subtitle { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
+  .controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .search { background: var(--card); border: 1px solid var(--border); color: var(--text); padding: 8px 12px; border-radius: 8px; font-size: 0.88rem; width: 240px; outline: none; }
+  .search:focus { border-color: var(--accent); }
+  .pill { background: var(--card); border: 1px solid var(--border); color: var(--muted); padding: 6px 12px; border-radius: 999px; font-size: 0.8rem; cursor: pointer; }
+  .pill.active { background: var(--accent-bg); border-color: var(--accent); color: #0f172a; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; display: flex; flex-direction: column; justify-content: space-between; gap: 14px; transition: 0.15s; }
+  .card:hover { background: var(--card-hover); border-color: #bef264; }
+  .card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+  .tool-name { font-size: 0.92rem; font-weight: 600; color: #0f172a; }
+  .badge { font-size: 0.72rem; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
+  .badge-Read { background: var(--read-bg); color: var(--read-fg); }
+  .badge-Write { background: var(--write-bg); color: var(--write-fg); }
+  .card-desc { font-size: 0.88rem; color: var(--muted); line-height: 1.45; }
+  .card-meta { font-size: 0.78rem; color: var(--muted); }
+  .card-meta code { background: #f1f5f9; color: #3f6212; padding: 2px 6px; border-radius: 4px; }
+  .panel { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 22px; margin-bottom: 20px; }
+  .panel h2 { margin-top: 0; font-size: 1.15rem; color: #0f172a; }
+  .panel table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+  .panel th, .panel td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); font-size: 0.86rem; }
+  .panel th { color: var(--muted); font-weight: 600; }
+  .panel code { background: #f1f5f9; color: #3f6212; padding: 2px 6px; border-radius: 4px; font-size: 0.84em; }
+  .note { background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 10px 14px; font-size: 0.85rem; color: #92400e; margin: 12px 0; }
+</style>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">AutoCount Desktop<small>MCP Specification</small></div>
+    <div class="nav-label">Tools</div>
+    <button class="nav-item active" onclick="filterTab('all', this)">All Tools <span class="nav-count">14</span></button>
+    <button class="nav-item" onclick="filterTab('Read', this)">Read (SQL) <span class="nav-count">8</span></button>
+    <button class="nav-item" onclick="filterTab('Write', this)">Write (SDK) <span class="nav-count">6</span></button>
+    <div class="nav-divider"></div>
+    <div class="nav-label">Reference</div>
+    <button class="nav-item" onclick="filterTab('endpoints', this)">Endpoints &amp; Ops</button>
+  </aside>
+
+  <main class="main">
+    <div class="header-row">
+      <div>
+        <h1>AutoCount Desktop MCP Spec</h1>
+        <div class="subtitle">AutoCount 2.x / POS 5.2 &bull; SQL Read + .NET Framework 4.8 SDK Write</div>
+      </div>
+      <div class="controls">
+        <input id="search" class="search" type="text" placeholder="Search tools..." oninput="render()" />
+      </div>
+    </div>
+
+    <div id="endpoints-panel" class="panel" style="display:none;">
+      <h2>Endpoints &amp; Production Guardrails</h2>
+      <table>
+        <tr><th>Endpoint</th><th>Method</th><th>Purpose</th></tr>
+        <tr><td><code>/desktop/mcp/read</code></td><td>GET (SSE) / POST</td><td>Read-only tools via SQL <code>SELECT</code> (dedicated Views, <code>db_datareader</code>)</td></tr>
+        <tr><td><code>/desktop/mcp/write</code></td><td>GET (SSE) / POST</td><td>Write tools via AutoCount <code>.NET</code> SDK (<code>net48</code>)</td></tr>
+        <tr><td><code>/register-bridge</code></td><td>POST</td><td>Auto-register local bridge tunnel URL</td></tr>
+      </table>
+      <div class="note"><strong>Guardrails:</strong> Store <code>operation_id</code> in local SQLite for idempotency, enforce <code>ApprovalGate</code> for ledger-impacting writes, and verify subscription via <code>POST /api/license/verify</code>.</div>
+    </div>
+
+    <div id="grid" class="grid"></div>
+  </main>
+
+<script>
+const TOOLS = [
+  { name: "health", type: "Read", desc: "Check SQL Server ((local)\\A2006), database (AED_DEMO), and tunnel status.", target: "GET /health" },
+  { name: "list_debtors", type: "Read", desc: "List customers (AccNo, CompanyName, CurrencyCode, CreditLimit).", target: "GET /debtors" },
+  { name: "list_creditors", type: "Read", desc: "List suppliers (AccNo, CompanyName, CurrencyCode, CreditLimit).", target: "GET /creditors" },
+  { name: "list_items", type: "Read", desc: "List stock items/products (ItemCode, Description, ItemGroup, BaseUOM).", target: "GET /items" },
+  { name: "list_sales_orders", type: "Read", desc: "List Sales Orders (SO + SODTL).", target: "GET /sales-orders" },
+  { name: "list_delivery_orders", type: "Read", desc: "List Delivery Orders (DO + DODTL).", target: "GET /delivery-orders" },
+  { name: "list_invoices", type: "Read", desc: "List Invoices (IV + IVDTL).", target: "GET /invoices" },
+  { name: "get_account_chart", type: "Read", desc: "List Chart of Accounts (GLMast).", target: "GET /accounts" },
+  { name: "create_debtor", type: "Write", desc: "Create a new customer via DebtorCommand.NewDebtor() -> Save().", target: "POST /debtors" },
+  { name: "create_item", type: "Write", desc: "Create a new stock item via AutoCount Stock SDK.", target: "POST /items" },
+  { name: "create_sales_order", type: "Write", desc: "Create a Sales Order (SO) via AutoCount Invoicing SDK.", target: "POST /sales-orders" },
+  { name: "create_delivery_order", type: "Write", desc: "Create a Delivery Order (DO), optionally transferring from SO.", target: "POST /delivery-orders" },
+  { name: "create_invoice", type: "Write", desc: "Create an Invoice (IV), optionally transferring from DO.", target: "POST /invoices" },
+  { name: "create_ar_payment", type: "Write", desc: "Record an A/R Payment against an Invoice.", target: "POST /ar-payments" }
+];
+
+let currentTab = "all";
+function filterTab(tab, btn) {
+  currentTab = tab;
+  document.querySelectorAll(".nav-item").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+  document.getElementById("endpoints-panel").style.display = tab === "endpoints" ? "block" : "none";
+  document.getElementById("grid").style.display = tab === "endpoints" ? "none" : "grid";
+  if (tab !== "endpoints") render();
+}
+
+function render() {
+  const q = document.getElementById("search").value.toLowerCase();
+  const list = TOOLS.filter(t => (currentTab === "all" || t.type === currentTab) && (t.name.toLowerCase().includes(q) || t.desc.toLowerCase().includes(q)));
+  document.getElementById("grid").innerHTML = list.map(t => `
+    <div class="card">
+      <div>
+        <div class="card-top">
+          <div class="tool-name">${t.name}</div>
+          <span class="badge badge-${t.type}">${t.type}</span>
+        </div>
+        <div class="card-desc" style="margin-top:8px;">${t.desc}</div>
+      </div>
+      <div class="card-meta">Bridge: <code>${t.target}</code></div>
+    </div>
+  `).join("");
+}
+render();
+</script>
+</body>
+</html>
