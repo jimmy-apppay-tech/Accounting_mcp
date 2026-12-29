@@ -158,15 +158,16 @@ class XeroGatewayMiddleware:
             await self.app(scope, receive, send)
             return
         is_xero_path = path in ("/xero/mcp/read", "/xero/mcp/write", "/xero/mcp/destructive")
-        if path not in ("/mcp/read", "/mcp/write", "/mcp/destructive") and not is_xero_path:
+        is_desktop_path = path in ("/desktop/mcp/read", "/desktop/mcp/write")
+        if path not in ("/mcp/read", "/mcp/write", "/mcp/destructive") and not is_xero_path and not is_desktop_path:
             await self.app(scope, receive, send)
             return
 
         headers = {k.decode("latin1").lower(): v.decode("latin1") for k, v in scope.get("headers", [])}
         company_id = headers.get("x-company-id")
-        bridge_url = self._bridge_urls.get(company_id or "") or os.getenv("AUTOCOUNT_BRIDGE_URL", "").rstrip("/")
+        bridge_url = self._bridge_urls.get(company_id or "AED_DEMO") or os.getenv("AUTOCOUNT_BRIDGE_URL", "").rstrip("/")
         if not is_xero_path and not _is_xero_tenant(company_id):
-            if bridge_url and (company_id in ("autocount_desktop", "AED_DEMO") or company_id in self._bridge_urls):
+            if bridge_url and (is_desktop_path or company_id in ("autocount_desktop", "AED_DEMO") or company_id in self._bridge_urls):
                 body = b""
                 while True:
                     msg = await receive()
