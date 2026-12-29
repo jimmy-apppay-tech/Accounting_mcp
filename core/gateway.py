@@ -154,6 +154,20 @@ class XeroGatewayMiddleware:
             await send({"type": "http.response.body", "body": raw})
             return
 
+        if method == "GET" and path in ("/desktop/mcp/read", "/desktop/mcp/write"):
+            sse_data = f"event: endpoint\ndata: {path}\n\n".encode("utf-8")
+            await send({
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [
+                    (b"content-type", b"text/event-stream"),
+                    (b"cache-control", b"no-cache"),
+                    (b"connection", b"keep-alive"),
+                ],
+            })
+            await send({"type": "http.response.body", "body": sse_data, "more_body": True})
+            return
+
         if method != "POST":
             await self.app(scope, receive, send)
             return
