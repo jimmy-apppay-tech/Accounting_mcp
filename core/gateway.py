@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import sys
@@ -166,6 +167,12 @@ class XeroGatewayMiddleware:
                 ],
             })
             await send({"type": "http.response.body", "body": sse_data, "more_body": True})
+            try:
+                while True:
+                    await asyncio.sleep(15)
+                    await send({"type": "http.response.body", "body": b": ping\n\n", "more_body": True})
+            except Exception:
+                pass
             return
 
         if method != "POST":
