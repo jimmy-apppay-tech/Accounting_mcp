@@ -265,11 +265,38 @@ class XeroGatewayMiddleware:
                 {"name": "list_debtors", "description": "List debtors/customers from AutoCount Desktop", "inputSchema": {"type": "object", "properties": {}}},
                 {"name": "list_items", "description": "List stock items/products from AutoCount Desktop", "inputSchema": {"type": "object", "properties": {}}},
                 {"name": "list_invoices", "description": "List invoices from AutoCount Desktop", "inputSchema": {"type": "object", "properties": {}}},
+                {
+                    "name": "create_debtor",
+                    "description": "Create a new customer/debtor in AutoCount Desktop via SDK",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "acc_no": {"type": "string", "description": "Debtor account number e.g. 300-0010"},
+                            "company_name": {"type": "string", "description": "Customer company name"},
+                            "currency_code": {"type": "string", "description": "Currency code (default MYR)"},
+                        },
+                        "required": ["acc_no", "company_name"],
+                    },
+                },
             ]
             return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": tools}}
 
         if method == "tools/call":
             tool_name = params.get("name", "")
+            args = params.get("arguments") or {}
+            if tool_name == "create_debtor":
+                try:
+                    req_obj = Request(
+                        f"{bridge_url}/debtors",
+                        data=json.dumps(args).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urlopen(req_obj, timeout=20) as r:
+                        data = r.read().decode("utf-8")
+                    return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": data}]}}
+                except Exception as e:
+                    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": str(e)}}
             endpoint_map = {
                 "health": "/health",
                 "list_debtors": "/debtors",
