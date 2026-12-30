@@ -96,13 +96,74 @@ class XeroGatewayMiddleware:
         self._desktop_drafts: dict[str, tuple[str, str, dict[str, Any]]] = {}
         self._bridge_urls: dict[str, str] = {}
         self._sse_queues: dict[str, asyncio.Queue[bytes]] = {}
+        self._ws_bridges: dict[str, Any] = {}
+        self._ws_pending: dict[str, asyncio.Future[tuple[int, str]]] = {}
 
     def _get_client(self) -> XeroClient:
         if self._client is None:
             self._client = XeroClient()
         return self._client
 
+    async def _handle_ws_bridge(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        qs = parse_qs(scope.get("query_string", b"").decode("latin1"))
+        company_id = (qs.get("company_id") or ["AED_DEMO"])[0]
+        await send({"type": "websocket.accept"})
+        self._ws_bridges[company_id] = send
+        try:
+            while True:
+                msg = await receive()
+                if msg.get("type") == "websocket.disconnect":
+                    break
+                text = msg.get("text")
+                if not text:
+                    continue
+                data = json.loads(text)
+                req_id = data.get("id")
+                if req_id and req_id in self._ws_pending:
+                    fut = self._ws_pending.pop(req_id)
+                    if not fut.done():
+                        fut.set_result((int(data.get("status", 200)), json.dumps(data.get("body"))))
+        except Exception:
+            pass
+        finally:
+            if self._ws_bridges.get(company_id) is send:
+                self._ws_bridges.pop(company_id, None)
+
+    async def _call_bridge(self, company_id: str, http_method: str, endpoint: str, body: dict[str, Any] | None = None) -> tuple[int, str]:
+        ws_send = self._ws_bridges.get(company_id)
+        if ws_send is not None:
+            import uuid
+            req_id = uuid.uuid4().hex
+            loop = asyncio.get_running_loop()
+            fut: asyncio.Future[tuple[int, str]] = loop.create_future()
+            self._ws_pending[req_id] = fut
+            try:
+                payload = json.dumps({"id": req_id, "method": http_method, "path": endpoint, "body": body})
+                await ws_send({"type": "websocket.send", "text": payload})
+                return await asyncio.wait_for(fut, timeout=25)
+            finally:
+                self._ws_pending.pop(req_id, None)
+
+        bridge_url = self._bridge_urls.get(company_id) or os.getenv("AUTOCOUNT_BRIDGE_URL", "").rstrip("/")
+        if not bridge_url:
+            raise RuntimeError("Bridge offline (no WebSocket or tunnel URL connected)")
+        req_obj = Request(
+            f"{bridge_url}{endpoint}",
+            data=json.dumps(body).encode("utf-8") if body is not None else None,
+            headers={"Content-Type": "application/json"} if body is not None else {},
+            method=http_method,
+        )
+        with urlopen(req_obj, timeout=20) as r:
+            return r.status, r.read().decode("utf-8")
+
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") == "websocket":
+            if scope.get("path") == "/ws/bridge":
+                await self._handle_ws_bridge(scope, receive, send)
+                return
+            await self.app(scope, receive, send)
+            return
+
         if scope.get("type") != "http":
             await self.app(scope, receive, send)
             return
@@ -114,20 +175,17 @@ class XeroGatewayMiddleware:
             parts = path.strip("/").split("/")
             if len(parts) == 3 and parts[1] in self._desktop_drafts:
                 draft_id, action = parts[1], parts[2]
-                b_url, endpoint, saved_args = self._desktop_drafts.pop(draft_id)
+                cid, endpoint, saved_args = self._desktop_drafts.pop(draft_id)
                 if action == "cancel":
                     resp = {"status": "cancelled", "draft_id": draft_id}
                 else:
                     try:
-                        req_obj = Request(
-                            f"{b_url}{endpoint}",
-                            data=json.dumps(saved_args).encode("utf-8"),
-                            headers={"Content-Type": "application/json"},
-                            method="POST",
-                        )
-                        with urlopen(req_obj, timeout=20) as r:
-                            out = json.loads(r.read().decode("utf-8"))
-                        resp = {"status": "approved", "draft_id": draft_id, "data": out}
+                        status_code, body_txt = await self._call_bridge(cid, "POST", endpoint, saved_args)
+                        out = json.loads(body_txt)
+                        if status_code >= 400:
+                            resp = {"status": "error", "error": out.get("error", body_txt)}
+                        else:
+                            resp = {"status": "approved", "draft_id": draft_id, "data": out}
                     except Exception as e:
                         resp = {"status": "error", "error": str(e)}
                 raw = json.dumps(resp).encode("utf-8")
@@ -180,15 +238,11 @@ class XeroGatewayMiddleware:
             return
 
         if method == "GET" and path == "/desktop/health":
-            bridge_url = self._bridge_urls.get("AED_DEMO") or os.getenv("AUTOCOUNT_BRIDGE_URL", "").rstrip("/")
-            if not bridge_url:
-                raw = json.dumps({"connected": False, "error": "No bridge URL registered"}).encode("utf-8")
-            else:
-                try:
-                    with urlopen(Request(f"{bridge_url}/health", method="GET"), timeout=3) as r:
-                        raw = r.read()
-                except Exception as e:
-                    raw = json.dumps({"connected": False, "bridge_url": bridge_url, "error": str(e)}).encode("utf-8")
+            try:
+                _, body_txt = await self._call_bridge("AED_DEMO", "GET", "/health")
+                raw = body_txt.encode("utf-8")
+            except Exception as e:
+                raw = json.dumps({"connected": False, "error": str(e)}).encode("utf-8")
             await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(raw)).encode("latin1"))]})
             await send({"type": "http.response.body", "body": raw})
             return
@@ -233,16 +287,17 @@ class XeroGatewayMiddleware:
 
         headers = {k.decode("latin1").lower(): v.decode("latin1") for k, v in scope.get("headers", [])}
         company_id = headers.get("x-company-id")
-        bridge_url = self._bridge_urls.get(company_id or "AED_DEMO") or os.getenv("AUTOCOUNT_BRIDGE_URL", "").rstrip("/")
+        cid = company_id or "AED_DEMO"
+        has_desktop = cid in self._ws_bridges or cid in self._bridge_urls or bool(os.getenv("AUTOCOUNT_BRIDGE_URL"))
         if not is_xero_path and not _is_xero_tenant(company_id):
-            if bridge_url and (is_desktop_path or company_id in ("autocount_desktop", "AED_DEMO") or company_id in self._bridge_urls):
+            if has_desktop and (is_desktop_path or company_id in ("autocount_desktop", "AED_DEMO") or company_id in self._ws_bridges or company_id in self._bridge_urls):
                 body = b""
                 while True:
                     msg = await receive()
                     body += msg.get("body", b"")
                     if not msg.get("more_body"):
                         break
-                resp = self._handle_desktop_bridge(bridge_url, body)
+                resp = await self._handle_desktop_bridge(cid, body)
                 raw = json.dumps(resp).encode("utf-8")
                 qs = parse_qs(scope.get("query_string", b"").decode("latin1"))
                 sid = (qs.get("session_id") or [None])[0]
@@ -276,7 +331,7 @@ class XeroGatewayMiddleware:
         })
         await send({"type": "http.response.body", "body": raw})
 
-    def _handle_desktop_bridge(self, bridge_url: str, body: bytes) -> dict[str, Any]:
+    async def _handle_desktop_bridge(self, company_id: str, body: bytes) -> dict[str, Any]:
         req = json.loads(body.decode("utf-8") or "{}")
         req_id = req.get("id")
         method = req.get("method")
@@ -420,21 +475,16 @@ class XeroGatewayMiddleware:
                 if args.get("confirmed") is not True:
                     import uuid
                     draft_id = uuid.uuid4().hex[:12]
-                    self._desktop_drafts[draft_id] = (bridge_url, write_endpoints[tool_name], args)
+                    self._desktop_drafts[draft_id] = (company_id, write_endpoints[tool_name], args)
                     return {
                         "jsonrpc": "2.0",
                         "id": req_id,
                         "result": {"content": [{"type": "text", "text": f"DRAFT_CREATED [[APPROVE|{draft_id}]]: Show a clear preview to the user and include the exact tag [[APPROVE|{draft_id}]] at the end of your reply so they get Approve/Cancel buttons."}]},
                     }
                 try:
-                    req_obj = Request(
-                        f"{bridge_url}{write_endpoints[tool_name]}",
-                        data=json.dumps(args).encode("utf-8"),
-                        headers={"Content-Type": "application/json"},
-                        method="POST",
-                    )
-                    with urlopen(req_obj, timeout=20) as r:
-                        data = r.read().decode("utf-8")
+                    status_code, data = await self._call_bridge(company_id, "POST", write_endpoints[tool_name], args)
+                    if status_code >= 400:
+                        return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": data}}
                     return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": data}]}}
                 except Exception as e:
                     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": str(e)}}
@@ -465,8 +515,9 @@ class XeroGatewayMiddleware:
                 if args.get("limit"):
                     q_params["limit"] = str(args["limit"])
                 qs = f"?{urlencode(q_params)}" if q_params else ""
-                with urlopen(Request(f"{bridge_url}{endpoint}{qs}", method="GET"), timeout=15) as r:
-                    data = r.read().decode("utf-8")
+                status_code, data = await self._call_bridge(company_id, "GET", f"{endpoint}{qs}")
+                if status_code >= 400:
+                    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": data}}
                 return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": data}]}}
             except Exception as e:
                 return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": str(e)}}
