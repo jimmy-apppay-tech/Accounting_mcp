@@ -285,66 +285,71 @@ class XeroGatewayMiddleware:
                 {"name": "get_sales_summary", "description": "Get total sales count and revenue summary", "inputSchema": {"type": "object", "properties": {}}},
                 {
                     "name": "create_debtor",
-                    "description": "Create a new customer/debtor in AutoCount Desktop via SDK. If acc_no is not given, call list_debtors first and use the next sequential code (e.g. 300-A003).",
+                    "description": "Create a new customer/debtor in AutoCount Desktop via SDK. Always preview and get user confirmation (confirmed=true) first.",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "acc_no": {"type": "string", "description": "Debtor account number e.g. 300-A003"},
+                            "acc_no": {"type": "string", "description": "Optional debtor account number; omit or pass AUTO for next sequential code"},
                             "company_name": {"type": "string", "description": "Customer company name"},
                             "currency_code": {"type": "string", "description": "Currency code (default MYR)"},
+                            "confirmed": {"type": "boolean", "description": "Must be true ONLY after user explicitly approves"},
                         },
-                        "required": ["acc_no", "company_name"],
+                        "required": ["company_name", "confirmed"],
                     },
                 },
                 {
                     "name": "create_item",
-                    "description": "Create a new stock item/product in AutoCount Desktop via SDK. If item_code is not given, call list_items first and use the next sequential code (e.g. 00003).",
+                    "description": "Create a new stock item/product in AutoCount Desktop via SDK. Always preview and get user confirmation (confirmed=true) first.",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "item_code": {"type": "string"},
+                            "item_code": {"type": "string", "description": "Optional item code; omit or pass AUTO for next sequential code"},
                             "description": {"type": "string"},
                             "uom": {"type": "string", "description": "Base UOM e.g. UNIT, KG, BAG"},
                             "price": {"type": "number", "description": "Standard selling price (Price 1)"},
                             "standard_cost": {"type": "number", "description": "Standard cost (default 0)"},
+                            "confirmed": {"type": "boolean", "description": "Must be true ONLY after user explicitly approves"},
                         },
-                        "required": ["item_code", "description", "uom", "price"],
+                        "required": ["description", "uom", "price", "confirmed"],
                     },
                 },
                 {
                     "name": "create_sales_order",
-                    "description": "Create a Sales Order (SO) in AutoCount Desktop via SDK",
+                    "description": "Create a Sales Order (SO) in AutoCount Desktop via SDK. Always preview and get user confirmation (confirmed=true) first.",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
                             "debtor_code": {"type": "string"},
                             "items": {"type": "array", "items": {"type": "object", "properties": {"item_code": {"type": "string"}, "qty": {"type": "number"}, "unit_price": {"type": "number"}}}},
+                            "confirmed": {"type": "boolean", "description": "Must be true ONLY after user explicitly approves"},
                         },
-                        "required": ["debtor_code", "items"],
+                        "required": ["debtor_code", "items", "confirmed"],
                     },
                 },
                 {
                     "name": "create_delivery_order",
-                    "description": "Create a Delivery Order (DO) in AutoCount Desktop via SDK",
+                    "description": "Create a Delivery Order (DO) in AutoCount Desktop via SDK. Always preview and get user confirmation (confirmed=true) first.",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
                             "debtor_code": {"type": "string"},
                             "items": {"type": "array", "items": {"type": "object", "properties": {"item_code": {"type": "string"}, "qty": {"type": "number"}, "unit_price": {"type": "number"}}}},
+                            "confirmed": {"type": "boolean", "description": "Must be true ONLY after user explicitly approves"},
                         },
-                        "required": ["debtor_code", "items"],
+                        "required": ["debtor_code", "items", "confirmed"],
                     },
                 },
                 {
                     "name": "create_invoice",
-                    "description": "Create an Invoice (IV) in AutoCount Desktop via SDK",
+                    "description": "Create an Invoice (IV) in AutoCount Desktop via SDK. Always preview and get user confirmation (confirmed=true) first.",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
                             "debtor_code": {"type": "string"},
                             "items": {"type": "array", "items": {"type": "object", "properties": {"item_code": {"type": "string"}, "qty": {"type": "number"}, "unit_price": {"type": "number"}}}},
+                            "confirmed": {"type": "boolean", "description": "Must be true ONLY after user explicitly approves"},
                         },
-                        "required": ["debtor_code", "items"],
+                        "required": ["debtor_code", "items", "confirmed"],
                     },
                 },
             ]
@@ -361,6 +366,12 @@ class XeroGatewayMiddleware:
                 "create_invoice": "/invoices",
             }
             if tool_name in write_endpoints:
+                if args.get("confirmed") is not True:
+                    return {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "result": {"content": [{"type": "text", "text": f"APPROVAL_REQUIRED: Show a clear preview of this {tool_name} to the user and ask them to confirm before calling again with confirmed=true."}]},
+                    }
                 try:
                     req_obj = Request(
                         f"{bridge_url}{write_endpoints[tool_name]}",
