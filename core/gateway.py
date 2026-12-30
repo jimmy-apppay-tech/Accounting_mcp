@@ -297,7 +297,7 @@ class XeroGatewayMiddleware:
                     body += msg.get("body", b"")
                     if not msg.get("more_body"):
                         break
-                resp = await self._handle_desktop_bridge(cid, body)
+                resp = await self._handle_desktop_bridge(cid, body, path=path)
                 raw = json.dumps(resp).encode("utf-8")
                 qs = parse_qs(scope.get("query_string", b"").decode("latin1"))
                 sid = (qs.get("session_id") or [None])[0]
@@ -331,7 +331,7 @@ class XeroGatewayMiddleware:
         })
         await send({"type": "http.response.body", "body": raw})
 
-    async def _handle_desktop_bridge(self, company_id: str, body: bytes) -> dict[str, Any]:
+    async def _handle_desktop_bridge(self, company_id: str, body: bytes, path: str = "/desktop/mcp/read") -> dict[str, Any]:
         req = json.loads(body.decode("utf-8") or "{}")
         req_id = req.get("id")
         method = req.get("method")
@@ -356,108 +356,111 @@ class XeroGatewayMiddleware:
                 "type": "object",
                 "properties": {
                     "search": {"type": "string", "description": "Optional search keyword"},
-                    "limit": {"type": "integer", "description": "Max rows to return (default 20, max 100)"},
+                    "limit": {"type": "integer", "description": "Max rows (default 20)"},
                 },
             }
-            tools = [
-                {"name": "health", "description": "Check AutoCount Desktop bridge health", "inputSchema": {"type": "object", "properties": {}}},
-                {"name": "list_debtors", "description": "List customers/debtors from AutoCount Desktop", "inputSchema": search_schema},
-                {"name": "list_creditors", "description": "List suppliers/creditors from AutoCount Desktop", "inputSchema": search_schema},
-                {"name": "list_items", "description": "List stock items/products from AutoCount Desktop", "inputSchema": search_schema},
-                {"name": "list_sales_orders", "description": "List Sales Orders (SO) from AutoCount Desktop", "inputSchema": search_schema},
-                {"name": "list_delivery_orders", "description": "List Delivery Orders (DO) from AutoCount Desktop", "inputSchema": search_schema},
-                {"name": "list_quotations", "description": "List Quotations (QT) from AutoCount Desktop", "inputSchema": search_schema},
-                {"name": "list_credit_notes", "description": "List Credit Notes (CN) from AutoCount Desktop", "inputSchema": search_schema},
-                {"name": "list_purchase_orders", "description": "List Purchase Orders (PO) from AutoCount Desktop", "inputSchema": search_schema},
-                {"name": "list_purchase_invoices", "description": "List Purchase Invoices (PI) from AutoCount Desktop", "inputSchema": search_schema},
-                {"name": "list_invoices", "description": "List Invoices (IV) from AutoCount Desktop", "inputSchema": search_schema},
-                {"name": "get_account_chart", "description": "List Chart of Accounts (GLMast) from AutoCount Desktop", "inputSchema": search_schema},
-                {"name": "get_stock_balance", "description": "Get stock balance quantity per item from AutoCount Desktop", "inputSchema": search_schema},
-                {"name": "get_ar_aging", "description": "Get customer outstanding balances (A/R aging summary)", "inputSchema": search_schema},
-                {"name": "get_sales_summary", "description": "Get total sales count and revenue summary", "inputSchema": {"type": "object", "properties": {}}},
+            read_tools = [
+                {"name": "health", "description": "Check bridge health", "inputSchema": {"type": "object", "properties": {}}},
+                {"name": "list_debtors", "description": "List customers", "inputSchema": search_schema},
+                {"name": "list_creditors", "description": "List suppliers", "inputSchema": search_schema},
+                {"name": "list_items", "description": "List products", "inputSchema": search_schema},
+                {"name": "list_sales_orders", "description": "List Sales Orders", "inputSchema": search_schema},
+                {"name": "list_delivery_orders", "description": "List Delivery Orders", "inputSchema": search_schema},
+                {"name": "list_quotations", "description": "List Quotations", "inputSchema": search_schema},
+                {"name": "list_credit_notes", "description": "List Credit Notes", "inputSchema": search_schema},
+                {"name": "list_purchase_orders", "description": "List Purchase Orders", "inputSchema": search_schema},
+                {"name": "list_purchase_invoices", "description": "List Purchase Invoices", "inputSchema": search_schema},
+                {"name": "list_invoices", "description": "List Invoices", "inputSchema": search_schema},
+                {"name": "get_account_chart", "description": "List Chart of Accounts", "inputSchema": search_schema},
+                {"name": "get_stock_balance", "description": "Get item stock balance", "inputSchema": search_schema},
+                {"name": "get_ar_aging", "description": "Get customer outstanding balances", "inputSchema": search_schema},
+                {"name": "get_sales_summary", "description": "Get 30-day sales summary", "inputSchema": {"type": "object", "properties": {}}},
+            ]
+            write_tools = [
                 {
                     "name": "create_debtor",
-                    "description": "Create a new customer/debtor in AutoCount Desktop via SDK. Call with confirmed=false first to generate an approval button.",
+                    "description": "Create customer (pass confirmed=false for Approve button)",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "acc_no": {"type": "string", "description": "Optional debtor account number; omit or pass AUTO for next sequential code"},
-                            "company_name": {"type": "string", "description": "Customer company name"},
-                            "currency_code": {"type": "string", "description": "Currency code (default MYR)"},
-                            "confirmed": {"type": "boolean", "description": "Omit or false to create preview draft with Approve/Cancel buttons"},
+                            "acc_no": {"type": "string"},
+                            "company_name": {"type": "string"},
+                            "currency_code": {"type": "string"},
+                            "confirmed": {"type": "boolean"},
                         },
                         "required": ["company_name"],
                     },
                 },
                 {
                     "name": "create_item",
-                    "description": "Create a new stock item/product in AutoCount Desktop via SDK. Call with confirmed=false first to generate an approval button.",
+                    "description": "Create product (pass confirmed=false for Approve button)",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "item_code": {"type": "string", "description": "Optional item code; omit or pass AUTO for next sequential code"},
+                            "item_code": {"type": "string"},
                             "description": {"type": "string"},
-                            "uom": {"type": "string", "description": "Base UOM e.g. UNIT, KG, BAG"},
-                            "price": {"type": "number", "description": "Standard selling price (Price 1)"},
-                            "standard_cost": {"type": "number", "description": "Standard cost (default 0)"},
-                            "confirmed": {"type": "boolean", "description": "Omit or false to create preview draft with Approve/Cancel buttons"},
+                            "uom": {"type": "string"},
+                            "price": {"type": "number"},
+                            "standard_cost": {"type": "number"},
+                            "confirmed": {"type": "boolean"},
                         },
                         "required": ["description", "uom", "price"],
                     },
                 },
                 {
                     "name": "create_sales_order",
-                    "description": "Create a Sales Order (SO) in AutoCount Desktop via SDK. Call with confirmed=false first to generate an approval button.",
+                    "description": "Create Sales Order (pass confirmed=false for Approve button)",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
                             "debtor_code": {"type": "string"},
                             "items": {"type": "array", "items": {"type": "object", "properties": {"item_code": {"type": "string"}, "qty": {"type": "number"}, "unit_price": {"type": "number"}}}},
-                            "confirmed": {"type": "boolean", "description": "Omit or false to create preview draft with Approve/Cancel buttons"},
+                            "confirmed": {"type": "boolean"},
                         },
                         "required": ["debtor_code", "items"],
                     },
                 },
                 {
                     "name": "create_delivery_order",
-                    "description": "Create a Delivery Order (DO) in AutoCount Desktop via SDK. Call with confirmed=false first to generate an approval button.",
+                    "description": "Create Delivery Order (pass confirmed=false for Approve button)",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
                             "debtor_code": {"type": "string"},
                             "items": {"type": "array", "items": {"type": "object", "properties": {"item_code": {"type": "string"}, "qty": {"type": "number"}, "unit_price": {"type": "number"}}}},
-                            "confirmed": {"type": "boolean", "description": "Omit or false to create preview draft with Approve/Cancel buttons"},
+                            "confirmed": {"type": "boolean"},
                         },
                         "required": ["debtor_code", "items"],
                     },
                 },
                 {
                     "name": "create_invoice",
-                    "description": "Create an Invoice (IV) in AutoCount Desktop via SDK. Call with confirmed=false first to generate an approval button.",
+                    "description": "Create Invoice (pass confirmed=false for Approve button)",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
                             "debtor_code": {"type": "string"},
                             "items": {"type": "array", "items": {"type": "object", "properties": {"item_code": {"type": "string"}, "qty": {"type": "number"}, "unit_price": {"type": "number"}}}},
-                            "confirmed": {"type": "boolean", "description": "Omit or false to create preview draft with Approve/Cancel buttons"},
+                            "confirmed": {"type": "boolean"},
                         },
                         "required": ["debtor_code", "items"],
                     },
                 },
                 {
                     "name": "stock_adjustment",
-                    "description": "Add or deduct stock quantity in AutoCount Desktop via SDK. Call with confirmed=false first to generate an approval button.",
+                    "description": "Adjust stock qty (pass confirmed=false for Approve button)",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "description": {"type": "string", "description": "Reason for adjustment"},
-                            "items": {"type": "array", "items": {"type": "object", "properties": {"item_code": {"type": "string"}, "qty": {"type": "number", "description": "Positive to add stock, negative to deduct"}, "unit_cost": {"type": "number"}}}},
-                            "confirmed": {"type": "boolean", "description": "Omit or false to create preview draft with Approve/Cancel buttons"},
+                            "description": {"type": "string"},
+                            "items": {"type": "array", "items": {"type": "object", "properties": {"item_code": {"type": "string"}, "qty": {"type": "number"}, "unit_cost": {"type": "number"}}}},
+                            "confirmed": {"type": "boolean"},
                         },
                         "required": ["items"],
                     },
                 },
             ]
+            tools = write_tools if path.endswith("/write") else read_tools
             return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": tools}}
 
         if method == "tools/call":
