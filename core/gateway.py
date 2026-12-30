@@ -188,7 +188,7 @@ class XeroGatewayMiddleware:
                     with urlopen(Request(f"{bridge_url}/health", method="GET"), timeout=3) as r:
                         raw = r.read()
                 except Exception as e:
-                    raw = json.dumps({"connected": False, "error": str(e)}).encode("utf-8")
+                    raw = json.dumps({"connected": False, "bridge_url": bridge_url, "error": str(e)}).encode("utf-8")
             await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(raw)).encode("latin1"))]})
             await send({"type": "http.response.body", "body": raw})
             return
