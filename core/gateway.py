@@ -304,10 +304,11 @@ class XeroGatewayMiddleware:
                         "properties": {
                             "item_code": {"type": "string"},
                             "description": {"type": "string"},
-                            "uom": {"type": "string", "description": "Base UOM (default UNIT)"},
-                            "price": {"type": "number", "description": "Standard selling price"},
+                            "uom": {"type": "string", "description": "Base UOM e.g. UNIT, KG, BAG"},
+                            "price": {"type": "number", "description": "Standard selling price (Price 1)"},
+                            "standard_cost": {"type": "number", "description": "Standard cost (default 0)"},
                         },
-                        "required": ["item_code", "description"],
+                        "required": ["item_code", "description", "uom", "price"],
                     },
                 },
                 {
