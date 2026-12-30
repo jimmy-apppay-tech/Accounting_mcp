@@ -389,6 +389,19 @@ class XeroGatewayMiddleware:
                         "required": ["debtor_code", "items", "confirmed"],
                     },
                 },
+                {
+                    "name": "stock_adjustment",
+                    "description": "Add or deduct stock quantity in AutoCount Desktop via SDK. Always preview and get user confirmation (confirmed=true) first.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "description": {"type": "string", "description": "Reason for adjustment"},
+                            "items": {"type": "array", "items": {"type": "object", "properties": {"item_code": {"type": "string"}, "qty": {"type": "number", "description": "Positive to add stock, negative to deduct"}, "unit_cost": {"type": "number"}}}},
+                            "confirmed": {"type": "boolean", "description": "Must be true ONLY after user explicitly approves"},
+                        },
+                        "required": ["items", "confirmed"],
+                    },
+                },
             ]
             return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": tools}}
 
@@ -401,6 +414,7 @@ class XeroGatewayMiddleware:
                 "create_sales_order": "/sales-orders",
                 "create_delivery_order": "/delivery-orders",
                 "create_invoice": "/invoices",
+                "stock_adjustment": "/stock-adjustments",
             }
             if tool_name in write_endpoints:
                 if args.get("confirmed") is not True:
