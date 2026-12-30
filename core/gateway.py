@@ -260,11 +260,29 @@ class XeroGatewayMiddleware:
             return {"jsonrpc": "2.0", "id": req_id, "result": {}}
 
         if method == "tools/list":
+            search_schema = {
+                "type": "object",
+                "properties": {
+                    "search": {"type": "string", "description": "Optional search keyword"},
+                    "limit": {"type": "integer", "description": "Max rows to return (default 20, max 100)"},
+                },
+            }
             tools = [
                 {"name": "health", "description": "Check AutoCount Desktop bridge health", "inputSchema": {"type": "object", "properties": {}}},
-                {"name": "list_debtors", "description": "List debtors/customers from AutoCount Desktop", "inputSchema": {"type": "object", "properties": {}}},
-                {"name": "list_items", "description": "List stock items/products from AutoCount Desktop", "inputSchema": {"type": "object", "properties": {}}},
-                {"name": "list_invoices", "description": "List invoices from AutoCount Desktop", "inputSchema": {"type": "object", "properties": {}}},
+                {"name": "list_debtors", "description": "List customers/debtors from AutoCount Desktop", "inputSchema": search_schema},
+                {"name": "list_creditors", "description": "List suppliers/creditors from AutoCount Desktop", "inputSchema": search_schema},
+                {"name": "list_items", "description": "List stock items/products from AutoCount Desktop", "inputSchema": search_schema},
+                {"name": "list_sales_orders", "description": "List Sales Orders (SO) from AutoCount Desktop", "inputSchema": search_schema},
+                {"name": "list_delivery_orders", "description": "List Delivery Orders (DO) from AutoCount Desktop", "inputSchema": search_schema},
+                {"name": "list_quotations", "description": "List Quotations (QT) from AutoCount Desktop", "inputSchema": search_schema},
+                {"name": "list_credit_notes", "description": "List Credit Notes (CN) from AutoCount Desktop", "inputSchema": search_schema},
+                {"name": "list_purchase_orders", "description": "List Purchase Orders (PO) from AutoCount Desktop", "inputSchema": search_schema},
+                {"name": "list_purchase_invoices", "description": "List Purchase Invoices (PI) from AutoCount Desktop", "inputSchema": search_schema},
+                {"name": "list_invoices", "description": "List Invoices (IV) from AutoCount Desktop", "inputSchema": search_schema},
+                {"name": "get_account_chart", "description": "List Chart of Accounts (GLMast) from AutoCount Desktop", "inputSchema": search_schema},
+                {"name": "get_stock_balance", "description": "Get stock balance quantity per item from AutoCount Desktop", "inputSchema": search_schema},
+                {"name": "get_ar_aging", "description": "Get customer outstanding balances (A/R aging summary)", "inputSchema": search_schema},
+                {"name": "get_sales_summary", "description": "Get total sales count and revenue summary", "inputSchema": {"type": "object", "properties": {}}},
                 {
                     "name": "create_debtor",
                     "description": "Create a new customer/debtor in AutoCount Desktop via SDK",
@@ -357,14 +375,31 @@ class XeroGatewayMiddleware:
             endpoint_map = {
                 "health": "/health",
                 "list_debtors": "/debtors",
+                "list_creditors": "/creditors",
                 "list_items": "/items",
+                "list_sales_orders": "/sales-orders",
+                "list_delivery_orders": "/delivery-orders",
+                "list_quotations": "/quotations",
+                "list_credit_notes": "/credit-notes",
+                "list_purchase_orders": "/purchase-orders",
+                "list_purchase_invoices": "/purchase-invoices",
                 "list_invoices": "/invoices",
+                "get_account_chart": "/accounts",
+                "get_stock_balance": "/stock-balance",
+                "get_ar_aging": "/ar-aging",
+                "get_sales_summary": "/sales-summary",
             }
             endpoint = endpoint_map.get(tool_name)
             if not endpoint:
                 return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Unknown desktop tool: {tool_name}"}}
             try:
-                with urlopen(Request(f"{bridge_url}{endpoint}", method="GET"), timeout=15) as r:
+                q_params = {}
+                if args.get("search"):
+                    q_params["search"] = str(args["search"])
+                if args.get("limit"):
+                    q_params["limit"] = str(args["limit"])
+                qs = f"?{urlencode(q_params)}" if q_params else ""
+                with urlopen(Request(f"{bridge_url}{endpoint}{qs}", method="GET"), timeout=15) as r:
                     data = r.read().decode("utf-8")
                 return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": data}]}}
             except Exception as e:
