@@ -156,6 +156,20 @@ class XeroGatewayMiddleware:
             await send({"type": "http.response.body", "body": raw})
             return
 
+        if method == "GET" and path == "/desktop/health":
+            bridge_url = self._bridge_urls.get("AED_DEMO") or os.getenv("AUTOCOUNT_BRIDGE_URL", "").rstrip("/")
+            if not bridge_url:
+                raw = json.dumps({"connected": False, "error": "No bridge URL registered"}).encode("utf-8")
+            else:
+                try:
+                    with urlopen(Request(f"{bridge_url}/health", method="GET"), timeout=3) as r:
+                        raw = r.read()
+                except Exception as e:
+                    raw = json.dumps({"connected": False, "error": str(e)}).encode("utf-8")
+            await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(raw)).encode("latin1"))]})
+            await send({"type": "http.response.body", "body": raw})
+            return
+
         if method == "GET" and path in ("/desktop/mcp/read", "/desktop/mcp/write"):
             import uuid
             sid = uuid.uuid4().hex
