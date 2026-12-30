@@ -177,17 +177,25 @@ class XeroGatewayMiddleware:
                 draft_id, action = parts[1], parts[2]
                 cid, endpoint, saved_args = self._desktop_drafts.pop(draft_id)
                 if action == "cancel":
-                    resp = {"status": "cancelled", "draft_id": draft_id}
+                    resp = {"status": "CANCELLED", "draft_id": draft_id}
                 else:
                     try:
                         status_code, body_txt = await self._call_bridge(cid, "POST", endpoint, saved_args)
                         out = json.loads(body_txt)
                         if status_code >= 400:
-                            resp = {"status": "error", "error": out.get("error", body_txt)}
+                            resp = {"status": "FAILED", "error": out.get("error", body_txt)}
                         else:
-                            resp = {"status": "approved", "draft_id": draft_id, "data": out}
+                            resp = {
+                                "status": "SUCCEEDED",
+                                "draft_id": draft_id,
+                                "tool": endpoint.strip("/"),
+                                "docNo": out.get("doc_no"),
+                                "accNo": out.get("acc_no"),
+                                "productCode": out.get("item_code"),
+                                "data": out,
+                            }
                     except Exception as e:
-                        resp = {"status": "error", "error": str(e)}
+                        resp = {"status": "FAILED", "error": str(e)}
                 raw = json.dumps(resp).encode("utf-8")
                 await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(raw)).encode("latin1"))]})
                 await send({"type": "http.response.body", "body": raw})
