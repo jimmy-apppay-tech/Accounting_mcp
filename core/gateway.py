@@ -361,20 +361,22 @@ class XeroGatewayMiddleware:
             }
             read_tools = [
                 {"name": "health", "description": "Check bridge health", "inputSchema": {"type": "object", "properties": {}}},
-                {"name": "list_debtors", "description": "List customers", "inputSchema": search_schema},
-                {"name": "list_creditors", "description": "List suppliers", "inputSchema": search_schema},
-                {"name": "list_items", "description": "List products", "inputSchema": search_schema},
-                {"name": "list_sales_orders", "description": "List Sales Orders", "inputSchema": search_schema},
-                {"name": "list_delivery_orders", "description": "List Delivery Orders", "inputSchema": search_schema},
-                {"name": "list_quotations", "description": "List Quotations", "inputSchema": search_schema},
-                {"name": "list_credit_notes", "description": "List Credit Notes", "inputSchema": search_schema},
-                {"name": "list_purchase_orders", "description": "List Purchase Orders", "inputSchema": search_schema},
-                {"name": "list_purchase_invoices", "description": "List Purchase Invoices", "inputSchema": search_schema},
-                {"name": "list_invoices", "description": "List Invoices", "inputSchema": search_schema},
-                {"name": "get_account_chart", "description": "List Chart of Accounts", "inputSchema": search_schema},
-                {"name": "get_stock_balance", "description": "Get item stock balance", "inputSchema": search_schema},
+                {
+                    "name": "query_records",
+                    "description": "Query AutoCount records",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "entity": {"type": "string", "enum": ["debtors", "creditors", "items", "sales_orders", "delivery_orders", "quotations", "credit_notes", "purchase_orders", "purchase_invoices", "invoices", "accounts"]},
+                            "search": {"type": "string"},
+                            "limit": {"type": "integer"},
+                        },
+                        "required": ["entity"],
+                    },
+                },
+                {"name": "get_stock_balance", "description": "Get item stock qty & price", "inputSchema": search_schema},
                 {"name": "get_ar_aging", "description": "Get customer outstanding balances", "inputSchema": search_schema},
-                {"name": "get_sales_summary", "description": "Get 30-day sales summary", "inputSchema": {"type": "object", "properties": {}}},
+                {"name": "get_sales_summary", "description": "Get 30-day sales summary", "inputSchema": {"type": "object", "properties": {"days": {"type": "integer"}}}},
             ]
             write_tools = [
                 {
@@ -408,42 +410,17 @@ class XeroGatewayMiddleware:
                     },
                 },
                 {
-                    "name": "create_sales_order",
-                    "description": "Create Sales Order (pass confirmed=false for Approve button)",
+                    "name": "create_sales_doc",
+                    "description": "Create SO, DO, or IV (pass confirmed=false for Approve button)",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
+                            "doc_type": {"type": "string", "enum": ["SO", "DO", "IV"]},
                             "debtor_code": {"type": "string"},
                             "items": {"type": "array", "items": {"type": "object", "properties": {"item_code": {"type": "string"}, "qty": {"type": "number"}, "unit_price": {"type": "number"}}}},
                             "confirmed": {"type": "boolean"},
                         },
-                        "required": ["debtor_code", "items"],
-                    },
-                },
-                {
-                    "name": "create_delivery_order",
-                    "description": "Create Delivery Order (pass confirmed=false for Approve button)",
-                    "inputSchema": {
-                        "type": "object",
-                        "properties": {
-                            "debtor_code": {"type": "string"},
-                            "items": {"type": "array", "items": {"type": "object", "properties": {"item_code": {"type": "string"}, "qty": {"type": "number"}, "unit_price": {"type": "number"}}}},
-                            "confirmed": {"type": "boolean"},
-                        },
-                        "required": ["debtor_code", "items"],
-                    },
-                },
-                {
-                    "name": "create_invoice",
-                    "description": "Create Invoice (pass confirmed=false for Approve button)",
-                    "inputSchema": {
-                        "type": "object",
-                        "properties": {
-                            "debtor_code": {"type": "string"},
-                            "items": {"type": "array", "items": {"type": "object", "properties": {"item_code": {"type": "string"}, "qty": {"type": "number"}, "unit_price": {"type": "number"}}}},
-                            "confirmed": {"type": "boolean"},
-                        },
-                        "required": ["debtor_code", "items"],
+                        "required": ["doc_type", "debtor_code", "items"],
                     },
                 },
                 {
@@ -466,6 +443,9 @@ class XeroGatewayMiddleware:
         if method == "tools/call":
             tool_name = params.get("name", "")
             args = params.get("arguments") or {}
+            if tool_name == "create_sales_doc":
+                doc_map = {"SO": "create_sales_order", "DO": "create_delivery_order", "IV": "create_invoice"}
+                tool_name = doc_map.get(str(args.get("doc_type", "")).upper(), "create_invoice")
             write_endpoints = {
                 "create_debtor": "/debtors",
                 "create_item": "/items",
@@ -508,7 +488,23 @@ class XeroGatewayMiddleware:
                 "get_ar_aging": "/ar-aging",
                 "get_sales_summary": "/sales-summary",
             }
-            endpoint = endpoint_map.get(tool_name)
+            if tool_name == "query_records":
+                entity_map = {
+                    "debtors": "/debtors",
+                    "creditors": "/creditors",
+                    "items": "/items",
+                    "sales_orders": "/sales-orders",
+                    "delivery_orders": "/delivery-orders",
+                    "quotations": "/quotations",
+                    "credit_notes": "/credit-notes",
+                    "purchase_orders": "/purchase-orders",
+                    "purchase_invoices": "/purchase-invoices",
+                    "invoices": "/invoices",
+                    "accounts": "/accounts",
+                }
+                endpoint = entity_map.get(str(args.get("entity", "")))
+            else:
+                endpoint = endpoint_map.get(tool_name)
             if not endpoint:
                 return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Unknown desktop tool: {tool_name}"}}
             try:
