@@ -285,11 +285,11 @@ class XeroGatewayMiddleware:
                 {"name": "get_sales_summary", "description": "Get total sales count and revenue summary", "inputSchema": {"type": "object", "properties": {}}},
                 {
                     "name": "create_debtor",
-                    "description": "Create a new customer/debtor in AutoCount Desktop via SDK",
+                    "description": "Create a new customer/debtor in AutoCount Desktop via SDK. If acc_no is not given, call list_debtors first and use the next sequential code (e.g. 300-A003).",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "acc_no": {"type": "string", "description": "Debtor account number e.g. 300-0010"},
+                            "acc_no": {"type": "string", "description": "Debtor account number e.g. 300-A003"},
                             "company_name": {"type": "string", "description": "Customer company name"},
                             "currency_code": {"type": "string", "description": "Currency code (default MYR)"},
                         },
@@ -298,7 +298,7 @@ class XeroGatewayMiddleware:
                 },
                 {
                     "name": "create_item",
-                    "description": "Create a new stock item/product in AutoCount Desktop via SDK",
+                    "description": "Create a new stock item/product in AutoCount Desktop via SDK. If item_code is not given, call list_items first and use the next sequential code (e.g. 00003).",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
