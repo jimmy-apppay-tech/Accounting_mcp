@@ -322,21 +322,21 @@ class XeroGatewayMiddleware:
                 {"name": "get_sales_summary", "description": "Get total sales count and revenue summary", "inputSchema": {"type": "object", "properties": {}}},
                 {
                     "name": "create_debtor",
-                    "description": "Create a new customer/debtor in AutoCount Desktop via SDK. Always preview and get user confirmation (confirmed=true) first.",
+                    "description": "Create a new customer/debtor in AutoCount Desktop via SDK. Call with confirmed=false first to generate an approval button.",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
                             "acc_no": {"type": "string", "description": "Optional debtor account number; omit or pass AUTO for next sequential code"},
                             "company_name": {"type": "string", "description": "Customer company name"},
                             "currency_code": {"type": "string", "description": "Currency code (default MYR)"},
-                            "confirmed": {"type": "boolean", "description": "Must be true ONLY after user explicitly approves"},
+                            "confirmed": {"type": "boolean", "description": "Omit or false to create preview draft with Approve/Cancel buttons"},
                         },
-                        "required": ["company_name", "confirmed"],
+                        "required": ["company_name"],
                     },
                 },
                 {
                     "name": "create_item",
-                    "description": "Create a new stock item/product in AutoCount Desktop via SDK. Always preview and get user confirmation (confirmed=true) first.",
+                    "description": "Create a new stock item/product in AutoCount Desktop via SDK. Call with confirmed=false first to generate an approval button.",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
@@ -345,61 +345,61 @@ class XeroGatewayMiddleware:
                             "uom": {"type": "string", "description": "Base UOM e.g. UNIT, KG, BAG"},
                             "price": {"type": "number", "description": "Standard selling price (Price 1)"},
                             "standard_cost": {"type": "number", "description": "Standard cost (default 0)"},
-                            "confirmed": {"type": "boolean", "description": "Must be true ONLY after user explicitly approves"},
+                            "confirmed": {"type": "boolean", "description": "Omit or false to create preview draft with Approve/Cancel buttons"},
                         },
-                        "required": ["description", "uom", "price", "confirmed"],
+                        "required": ["description", "uom", "price"],
                     },
                 },
                 {
                     "name": "create_sales_order",
-                    "description": "Create a Sales Order (SO) in AutoCount Desktop via SDK. Always preview and get user confirmation (confirmed=true) first.",
+                    "description": "Create a Sales Order (SO) in AutoCount Desktop via SDK. Call with confirmed=false first to generate an approval button.",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
                             "debtor_code": {"type": "string"},
                             "items": {"type": "array", "items": {"type": "object", "properties": {"item_code": {"type": "string"}, "qty": {"type": "number"}, "unit_price": {"type": "number"}}}},
-                            "confirmed": {"type": "boolean", "description": "Must be true ONLY after user explicitly approves"},
+                            "confirmed": {"type": "boolean", "description": "Omit or false to create preview draft with Approve/Cancel buttons"},
                         },
-                        "required": ["debtor_code", "items", "confirmed"],
+                        "required": ["debtor_code", "items"],
                     },
                 },
                 {
                     "name": "create_delivery_order",
-                    "description": "Create a Delivery Order (DO) in AutoCount Desktop via SDK. Always preview and get user confirmation (confirmed=true) first.",
+                    "description": "Create a Delivery Order (DO) in AutoCount Desktop via SDK. Call with confirmed=false first to generate an approval button.",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
                             "debtor_code": {"type": "string"},
                             "items": {"type": "array", "items": {"type": "object", "properties": {"item_code": {"type": "string"}, "qty": {"type": "number"}, "unit_price": {"type": "number"}}}},
-                            "confirmed": {"type": "boolean", "description": "Must be true ONLY after user explicitly approves"},
+                            "confirmed": {"type": "boolean", "description": "Omit or false to create preview draft with Approve/Cancel buttons"},
                         },
-                        "required": ["debtor_code", "items", "confirmed"],
+                        "required": ["debtor_code", "items"],
                     },
                 },
                 {
                     "name": "create_invoice",
-                    "description": "Create an Invoice (IV) in AutoCount Desktop via SDK. Always preview and get user confirmation (confirmed=true) first.",
+                    "description": "Create an Invoice (IV) in AutoCount Desktop via SDK. Call with confirmed=false first to generate an approval button.",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
                             "debtor_code": {"type": "string"},
                             "items": {"type": "array", "items": {"type": "object", "properties": {"item_code": {"type": "string"}, "qty": {"type": "number"}, "unit_price": {"type": "number"}}}},
-                            "confirmed": {"type": "boolean", "description": "Must be true ONLY after user explicitly approves"},
+                            "confirmed": {"type": "boolean", "description": "Omit or false to create preview draft with Approve/Cancel buttons"},
                         },
-                        "required": ["debtor_code", "items", "confirmed"],
+                        "required": ["debtor_code", "items"],
                     },
                 },
                 {
                     "name": "stock_adjustment",
-                    "description": "Add or deduct stock quantity in AutoCount Desktop via SDK. Always preview and get user confirmation (confirmed=true) first.",
+                    "description": "Add or deduct stock quantity in AutoCount Desktop via SDK. Call with confirmed=false first to generate an approval button.",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
                             "description": {"type": "string", "description": "Reason for adjustment"},
                             "items": {"type": "array", "items": {"type": "object", "properties": {"item_code": {"type": "string"}, "qty": {"type": "number", "description": "Positive to add stock, negative to deduct"}, "unit_cost": {"type": "number"}}}},
-                            "confirmed": {"type": "boolean", "description": "Must be true ONLY after user explicitly approves"},
+                            "confirmed": {"type": "boolean", "description": "Omit or false to create preview draft with Approve/Cancel buttons"},
                         },
-                        "required": ["items", "confirmed"],
+                        "required": ["items"],
                     },
                 },
             ]
