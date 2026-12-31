@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlencode
+from urllib.parse import parse_qs, quote, urlencode
 from urllib.request import Request, urlopen
 
 _XERO_DIR = str(Path(__file__).resolve().parents[1] / "adapters" / "xero")
@@ -253,6 +253,53 @@ class XeroGatewayMiddleware:
                 raw = json.dumps({"connected": False, "error": str(e)}).encode("utf-8")
             await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(raw)).encode("latin1"))]})
             await send({"type": "http.response.body", "body": raw})
+            return
+
+        if method == "GET" and path in ("/invoice/pdf", "/desktop/pdf"):
+            qs = parse_qs(scope.get("query_string", b"").decode("utf-8", errors="ignore"))
+            doc_no = (qs.get("doc_no") or [""])[0].strip()
+            headers = {k.decode("latin1").lower(): v.decode("latin1") for k, v in scope.get("headers", [])}
+            cid = headers.get("x-company-id") or "AED_DEMO"
+            try:
+                if not doc_no:
+                    raise ValueError("doc_no is required")
+                st_code, body_txt = await self._call_bridge(cid, "GET", f"/doc-detail?doc_no={quote(doc_no)}")
+                data = json.loads(body_txt or "{}")
+                if st_code >= 400 or data.get("error"):
+                    err_msg = data.get("error") or f"Bridge returned HTTP {st_code}"
+                    raw = json.dumps({"error": err_msg}).encode("utf-8")
+                    out_status = 404 if "not found" in str(err_msg).lower() else 500
+                    await send({"type": "http.response.start", "status": out_status, "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(raw)).encode("latin1"))]})
+                    await send({"type": "http.response.body", "body": raw})
+                    return
+
+                ac_cloud_src = str(Path(__file__).resolve().parents[1] / "adapters" / "autocount_cloud" / "src")
+                if ac_cloud_src not in sys.path:
+                    sys.path.insert(0, ac_cloud_src)
+                from autocount_mcp.pdf_invoice import render_invoice_pdf
+
+                pdf_bytes = render_invoice_pdf(
+                    data.get("company") or {},
+                    {"master": data.get("master") or {}, "details": data.get("details") or []},
+                    title=data.get("title") or "INVOICE",
+                )
+                safe_name = "".join(c for c in doc_no if c.isalnum() or c in "-_") or "document"
+                await send({
+                    "type": "http.response.start",
+                    "status": 200,
+                    "headers": [
+                        (b"content-type", b"application/pdf"),
+                        (b"content-disposition", f'inline; filename="{safe_name}.pdf"'.encode("latin1")),
+                        (b"content-length", str(len(pdf_bytes)).encode("latin1")),
+                    ],
+                })
+                await send({"type": "http.response.body", "body": pdf_bytes})
+            except Exception as e:
+                err_msg = str(e)
+                raw = json.dumps({"error": err_msg}).encode("utf-8")
+                out_status = 404 if "not found" in err_msg.lower() else 500
+                await send({"type": "http.response.start", "status": out_status, "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(raw)).encode("latin1"))]})
+                await send({"type": "http.response.body", "body": raw})
             return
 
         if method == "GET" and path in ("/desktop/mcp/read", "/desktop/mcp/write"):
