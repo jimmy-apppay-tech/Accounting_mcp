@@ -20,6 +20,7 @@ from .adapters.base import AccountingAdapter
 from .audit import AuditLogger
 from .config import Settings
 from .destructive_tools import create_destructive_mcp_server
+from .lite_tools import create_lite_read_mcp_server, create_lite_write_mcp_server
 from .pdf_invoice import render_invoice_pdf
 from .safety import WriteGuard
 from .write_tools import create_write_mcp_server, execute_draft
@@ -771,6 +772,8 @@ def create_app(
     write_guard = WriteGuard(secret_key=cfg.mcp_api_key, force_draft_only=True)
     write_mcp = create_write_mcp_server(resolved_adapter, write_guard)
     destructive_mcp = create_destructive_mcp_server(resolved_adapter, write_guard)
+    lite_read_mcp = create_lite_read_mcp_server(resolved_adapter, audit_logger=audit_logger)
+    lite_write_mcp = create_lite_write_mcp_server(resolved_adapter, write_guard)
 
     transport_security = (
         TransportSecuritySettings(enable_dns_rebinding_protection=False)
@@ -787,6 +790,18 @@ def create_app(
     read_sse = read_mcp.sse_app(
         sse_path="/sse",
         message_path="/messages/",
+        host=cfg.mcp_host,
+        transport_security=transport_security,
+    )
+    lite_read_sse = lite_read_mcp.sse_app(
+        sse_path="/lite/sse",
+        message_path="/lite/messages/",
+        host=cfg.mcp_host,
+        transport_security=transport_security,
+    )
+    lite_write_sse = lite_write_mcp.sse_app(
+        sse_path="/lite/write/sse",
+        message_path="/lite/write/messages/",
         host=cfg.mcp_host,
         transport_security=transport_security,
     )
@@ -938,6 +953,8 @@ def create_app(
         *write_sse.routes,
         *destructive_http.routes,
         *destructive_sse.routes,
+        *lite_read_sse.routes,
+        *lite_write_sse.routes,
         Route("/drafts/{draft_id}/approve", approve_draft, methods=["POST"]),
         Route("/drafts/{draft_id}/cancel", cancel_draft, methods=["POST"]),
         Route("/quick/{action}", quick_action, methods=["GET"]),
