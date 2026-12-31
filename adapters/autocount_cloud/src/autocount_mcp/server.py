@@ -845,6 +845,8 @@ def create_app(
         draft_id = request.path_params["draft_id"]
         try:
             res = await execute_draft(resolved_adapter, write_guard, draft_id)
+            if _last_po_state.get("draft_id") == draft_id:
+                _last_po_state.clear()
             audit_logger.record(
                 tool_name=str(res.get("tool") or "approve_draft"),
                 mode="write",
@@ -946,6 +948,8 @@ def create_app(
             return JSONResponse({"text": "📋 Recent Audit Log\n\n" + "\n".join(lines)})
         return JSONResponse({"text": f"Unknown quick action: {action}"}, status_code=400)
 
+    _last_po_state: dict[str, Any] = {}
+
     async def po_prepare(request: Request) -> JSONResponse:
         import uuid
         body = await request.json()
@@ -1043,9 +1047,22 @@ def create_app(
             mapped_lines.append(line_dict)
 
         if unmatched or not mapped_lines:
+            _last_po_state.clear()
+            _last_po_state.update({
+                "active": True,
+                "po_no": po_no,
+                "customer_name": debtor_name,
+                "customer_code": debtor_code,
+                "items": raw_items,
+                "unmatched": unmatched,
+            })
+            first_u = unmatched[0] if unmatched else "that item"
             return JSONResponse({
                 "needs_approval": False,
-                "telegram_text": f"⚠️ Received PO {po_no} from {debtor_name}, but could not match item(s): {', '.join(unmatched) or 'none listed'}.",
+                "telegram_text": (
+                    f"Received PO {po_no or '(no ref)'} from {debtor_name}, but I couldn't find item(s): {', '.join(unmatched) or 'none listed'}.\n\n"
+                    f"Reply with which existing item to use (e.g. 'Use Arabica Coffee Beans'), or say 'Create new product {first_u} at RM...'."
+                ),
             })
 
         # 3. Prepare Sales Order + collect server warnings
@@ -1062,6 +1079,15 @@ def create_app(
             tool_name="sales_create_document",
             payload={"action": "create", "type": "order", "header": h, "lines": enriched},
         )
+        _last_po_state.clear()
+        _last_po_state.update({
+            "active": True,
+            "po_no": po_no,
+            "customer_name": debtor_name,
+            "customer_code": debtor_code,
+            "items": raw_items,
+            "draft_id": draft["draft_id"],
+        })
         total = sum(float(ln.get("qty") or 0) * float(ln.get("unitPrice") or 0) for ln in enriched)
         line_txt = "\n".join(
             f"{i}. {ln.get('description') or ln.get('productCode')} — {ln.get('qty'):g} {ln.get('unit') or ''} × RM{float(ln.get('unitPrice') or 0):,.2f} = RM{float(ln.get('qty') or 0) * float(ln.get('unitPrice') or 0):,.2f}"
@@ -1076,6 +1102,9 @@ def create_app(
         )
         return JSONResponse({"needs_approval": True, "draft_id": draft["draft_id"], "telegram_text": msg})
 
+    async def po_latest(request: Request) -> JSONResponse:
+        return JSONResponse(_last_po_state or {"active": False})
+
     routes = [
         *read_http.routes,
         *read_sse.routes,
@@ -1089,6 +1118,7 @@ def create_app(
         Route("/drafts/{draft_id}/cancel", cancel_draft, methods=["POST"]),
         Route("/quick/{action}", quick_action, methods=["GET"]),
         Route("/po/prepare", po_prepare, methods=["POST"]),
+        Route("/po/latest", po_latest, methods=["GET"]),
     ]
     app = Starlette(routes=routes, lifespan=_lifespan)
     try:
