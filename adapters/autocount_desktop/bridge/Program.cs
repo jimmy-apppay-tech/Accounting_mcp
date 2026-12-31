@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 class Program
 {
-    public const string BridgeVersion = "1.0.2";
+    public const string BridgeVersion = "1.0.3";
     static readonly string Server = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_SERVER") ?? @"(local)\A2006";
     public static readonly string Database = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_DATABASE") ?? "AED_DEMO";
     static readonly string? User = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_USER");
@@ -796,22 +796,21 @@ class Program
 
         var uiAsm = Assembly.LoadFrom(Path.Combine(AutoCountDir, "AutoCount.UI.dll"));
         var reportToolType = uiAsm.GetType("AutoCount.Report.ReportTool") ?? throw new Exception("AutoCount.Report.ReportTool not found");
-        var basicOptType = uiAsm.GetType("AutoCount.Report.BasicReportOption");
         var exportFmtType = uiAsm.GetType("AutoCount.Report.ExportFormat") ?? throw new Exception("AutoCount.Report.ExportFormat not found");
         var exportMethod = reportToolType.GetMethods(BindingFlags.Public | BindingFlags.Static)
             .FirstOrDefault(m => m.Name == "ExportReportByName" && m.GetParameters().Length == 7)
             ?? throw new Exception("ReportTool.ExportReportByName not found");
 
-        object? reportOption = null;
-        if (basicOptType != null)
-        {
-            try { reportOption = Activator.CreateInstance(basicOptType); } catch { }
-        }
+        var exportParams = exportMethod.GetParameters();
+        var basicOptType = exportParams[3].ParameterType;
+        var reportOption = Activator.CreateInstance(basicOptType)!;
+        var reportInfoType = exportParams[4].ParameterType;
+        var reportInfo = Activator.CreateInstance(reportInfoType, reportType, "", "", "");
         var pdfFmt = Enum.Parse(exportFmtType, "Pdf");
         string tmpPdf = Path.Combine(Path.GetTempPath(), $"ac_{Guid.NewGuid():N}.pdf");
         try
         {
-            exportMethod.Invoke(null, new object?[] { reportName, doc, userSession, reportOption, null, tmpPdf, pdfFmt });
+            exportMethod.Invoke(null, new object?[] { reportName, doc, userSession, reportOption, reportInfo, tmpPdf, pdfFmt });
             if (!File.Exists(tmpPdf))
                 throw new Exception($"Native report export produced no PDF file (report='{reportName}').");
             var pdfBytes = File.ReadAllBytes(tmpPdf);
