@@ -1260,6 +1260,23 @@ class AutoCountCloudAdapter(AccountingAdapter):
                     ln["_invalid_product"] = str(s_code)
             enriched_lines.append(ln)
 
+        if any(ln.get("taxCode") for ln in enriched_lines):
+            try:
+                tc_res = await self.find_lookup_data("tax_code", page=1, limit=50)
+                valid_tc = {
+                    str(r.get("taxCode") or "").strip().upper(): str(r.get("taxCode")).strip()
+                    for r in tc_res.get("data", [])
+                    if isinstance(r, dict) and r.get("taxCode")
+                }
+                for ln in enriched_lines:
+                    raw_tc = str(ln.get("taxCode") or "").strip().upper()
+                    if raw_tc in valid_tc:
+                        ln["taxCode"] = valid_tc[raw_tc]
+                    else:
+                        ln.pop("taxCode", None)
+            except AutoCountAPIError:
+                pass
+
         missing: list[str] = []
         if doc_type == "transfer":
             if not h.get("fromLocation"):
@@ -1436,6 +1453,23 @@ class AutoCountCloudAdapter(AccountingAdapter):
                     ln["_invalid_product"] = str(p_code)
             enriched_lines.append(ln)
 
+        if any(ln.get("taxCode") for ln in enriched_lines):
+            try:
+                tc_res = await self.find_lookup_data("tax_code", page=1, limit=50)
+                valid_tc = {
+                    str(r.get("taxCode") or "").strip().upper(): str(r.get("taxCode")).strip()
+                    for r in tc_res.get("data", [])
+                    if isinstance(r, dict) and r.get("taxCode")
+                }
+                for ln in enriched_lines:
+                    raw_tc = str(ln.get("taxCode") or "").strip().upper()
+                    if raw_tc in valid_tc:
+                        ln["taxCode"] = valid_tc[raw_tc]
+                    else:
+                        ln.pop("taxCode", None)
+            except AutoCountAPIError:
+                pass
+
         missing: list[str] = []
         if customer_not_found:
             missing.append(
@@ -1587,6 +1621,23 @@ class AutoCountCloudAdapter(AccountingAdapter):
                     ln["_invalid_product"] = str(p_code)
             enriched_lines.append(ln)
 
+        if any(ln.get("taxCode") for ln in enriched_lines):
+            try:
+                tc_res = await self.find_lookup_data("tax_code", page=1, limit=50)
+                valid_tc = {
+                    str(r.get("taxCode") or "").strip().upper(): str(r.get("taxCode")).strip()
+                    for r in tc_res.get("data", [])
+                    if isinstance(r, dict) and r.get("taxCode")
+                }
+                for ln in enriched_lines:
+                    raw_tc = str(ln.get("taxCode") or "").strip().upper()
+                    if raw_tc in valid_tc:
+                        ln["taxCode"] = valid_tc[raw_tc]
+                    else:
+                        ln.pop("taxCode", None)
+            except AutoCountAPIError:
+                pass
+
         missing: list[str] = []
         if supplier_not_found:
             missing.append(
@@ -1717,6 +1768,23 @@ class AutoCountCloudAdapter(AccountingAdapter):
                     pd["paymentMethod"] = matched_method
             if pd.get("paymentAmt") is None and total_amt > 0:
                 pd["paymentAmt"] = total_amt
+
+        if any(ln.get("taxCode") for ln in enriched_lines):
+            try:
+                tc_res = await self.find_lookup_data("tax_code", page=1, limit=50)
+                valid_tc = {
+                    str(r.get("taxCode") or "").strip().upper(): str(r.get("taxCode")).strip()
+                    for r in tc_res.get("data", [])
+                    if isinstance(r, dict) and r.get("taxCode")
+                }
+                for ln in enriched_lines:
+                    raw_tc = str(ln.get("taxCode") or "").strip().upper()
+                    if raw_tc in valid_tc:
+                        ln["taxCode"] = valid_tc[raw_tc]
+                    else:
+                        ln.pop("taxCode", None)
+            except AutoCountAPIError:
+                pass
 
         missing: list[str] = []
         if not h.get("docType"):
@@ -1959,6 +2027,23 @@ class AutoCountCloudAdapter(AccountingAdapter):
                 row["cr"] = row.pop("credit")
             enriched_lines.append(row)
 
+        if any(ln.get("taxCode") for ln in enriched_lines):
+            try:
+                tc_res = await self.find_lookup_data("tax_code", page=1, limit=50)
+                valid_tc = {
+                    str(r.get("taxCode") or "").strip().upper(): str(r.get("taxCode")).strip()
+                    for r in tc_res.get("data", [])
+                    if isinstance(r, dict) and r.get("taxCode")
+                }
+                for ln in enriched_lines:
+                    raw_tc = str(ln.get("taxCode") or "").strip().upper()
+                    if raw_tc in valid_tc:
+                        ln["taxCode"] = valid_tc[raw_tc]
+                    else:
+                        ln.pop("taxCode", None)
+            except AutoCountAPIError:
+                pass
+
         missing: list[str] = []
         if not enriched_lines:
             missing.append("at least 2 balanced journal lines (dr/cr)")
@@ -2060,6 +2145,23 @@ class AutoCountCloudAdapter(AccountingAdapter):
                 elif u.startswith("JE"):
                     row["docType"] = "JE"
             enriched_lines.append(row)
+
+        if any(ln.get("taxCode") for ln in enriched_lines):
+            try:
+                tc_res = await self.find_lookup_data("tax_code", page=1, limit=50)
+                valid_tc = {
+                    str(r.get("taxCode") or "").strip().upper(): str(r.get("taxCode")).strip()
+                    for r in tc_res.get("data", [])
+                    if isinstance(r, dict) and r.get("taxCode")
+                }
+                for ln in enriched_lines:
+                    raw_tc = str(ln.get("taxCode") or "").strip().upper()
+                    if raw_tc in valid_tc:
+                        ln["taxCode"] = valid_tc[raw_tc]
+                    else:
+                        ln.pop("taxCode", None)
+            except AutoCountAPIError:
+                pass
 
         missing: list[str] = []
         if not h.get("accNo"):
