@@ -1482,7 +1482,7 @@ class AutoCountCloudAdapter(AccountingAdapter):
                 pass
 
         warnings: list[str] = [str(ln.pop("_price_warning")) for ln in enriched_lines if ln.get("_price_warning")]
-        if doc_type in ("order", "invoice") and h.get("ref") and debtor_code:
+        if doc_type in ("quotation", "order", "invoice") and h.get("ref") and debtor_code:
             try:
                 existing_docs = await self.find_sales_documents(doc_type, page=1, limit=20, customer_code=str(debtor_code))
                 ref_u = str(h["ref"]).strip().upper()
@@ -1494,7 +1494,7 @@ class AutoCountCloudAdapter(AccountingAdapter):
             except Exception:
                 pass
         p_codes = [str(ln["productCode"]) for ln in enriched_lines if ln.get("productCode")]
-        if doc_type in ("order", "invoice") and p_codes:
+        if doc_type in ("quotation", "order", "invoice") and p_codes:
             try:
                 bal_res = await self.check_stock_balance(p_codes, page=1)
                 bal_map = {

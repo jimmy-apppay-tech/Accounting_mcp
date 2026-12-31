@@ -1066,9 +1066,9 @@ def create_app(
                 ),
             })
 
-        # 3. Prepare Sales Order + collect server warnings
+        # 3. Prepare Quotation (AutoCount Cloud API has /quotation, /invoice, /creditnote; no /salesorder)
         h, enriched, missing = await resolved_adapter.prepare_sales_document(
-            "order", {"debtorCode": debtor_code, **({"ref": po_no} if po_no else {})}, mapped_lines
+            "quotation", {"debtorCode": debtor_code, **({"ref": po_no} if po_no else {})}, mapped_lines
         )
         srv_warnings = h.pop("_warnings", []) or []
         warnings.extend(srv_warnings)
@@ -1076,9 +1076,9 @@ def create_app(
             return JSONResponse({"needs_approval": False, "telegram_text": "⚠️ Missing fields for PO: " + ", ".join(missing)})
 
         draft = write_guard.issue_dry_run(
-            operation_id=f"po-so-{uuid.uuid4().hex[:10]}",
+            operation_id=f"po-qt-{uuid.uuid4().hex[:10]}",
             tool_name="sales_create_document",
-            payload={"action": "create", "type": "order", "header": h, "lines": enriched},
+            payload={"action": "create", "type": "quotation", "header": h, "lines": enriched},
         )
         _last_po_state.clear()
         _last_po_state.update({
@@ -1096,7 +1096,7 @@ def create_app(
         )
         warn_txt = ("\n\n" + "\n".join(f"⚠️ {w}" for w in warnings)) if warnings else ""
         msg = (
-            f"Incoming PO {po_no or '(no ref)'} -> Sales Order ready to save:\n\n"
+            f"Incoming PO {po_no or '(no ref)'} -> Quotation ready to save:\n\n"
             f"{debtor_name} ({debtor_code})\n"
             f"Date: {h.get('docDate')} | Terms: {h.get('creditTerm', 'C.O.D.')}\n\n"
             f"{line_txt}\n\nTotal: RM{total:,.2f}{warn_txt}\n\nTap Approve to save."
