@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 class Program
 {
-    public const string BridgeVersion = "1.0.7";
+    public const string BridgeVersion = "1.0.8";
     static readonly string Server = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_SERVER") ?? @"(local)\A2006";
     public static readonly string Database = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_DATABASE") ?? "AED_DEMO";
     static readonly string? User = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_USER");
@@ -794,7 +794,14 @@ class Program
         {
             try
             {
-                var rows = Query($"SELECT TOP 100 * FROM {tblName}");
+                var colRows = Query(
+                    "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = @t AND DATA_TYPE IN ('varchar','nvarchar','char','nchar')",
+                    new SqlParameter("@t", tblName)
+                );
+                var cols = colRows.Select(c => c["COLUMN_NAME"]?.ToString() ?? "").Where(c => !string.IsNullOrWhiteSpace(c)).ToList();
+                if (cols.Count == 0) continue;
+                string colList = string.Join(", ", cols.Select(c => $"[{c}]"));
+                var rows = Query($"SELECT TOP 100 {colList} FROM [{tblName}]");
                 int addedSamples = 0;
                 foreach (var r in rows)
                 {
