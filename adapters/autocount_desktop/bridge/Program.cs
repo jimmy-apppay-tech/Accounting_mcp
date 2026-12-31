@@ -16,7 +16,8 @@ using System.Windows.Forms;
 
 class Program
 {
-    public const string BridgeVersion = "1.0.8";
+    public const string BridgeVersion = "1.0.9";
+    static bool _subProjectStarted = false;
     static readonly string Server = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_SERVER") ?? @"(local)\A2006";
     public static readonly string Database = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_DATABASE") ?? "AED_DEMO";
     static readonly string? User = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_USER");
@@ -788,6 +789,9 @@ class Program
                 candidates.Add(t);
         }
 
+        // Confirmed system report name first (e.g., "Invoice", "Sales Order", etc.)
+        AddCandidate(reportType);
+
         // 1 & 2. Schema-agnostic scan of DefaultReport and Report tables
         var debugSamples = new List<string>();
         foreach (var tblName in new[] { "DefaultReport", "Report" })
@@ -840,6 +844,54 @@ class Program
         }
 
         var (_, userSessionType, dbSettingType, userSession, dbSetting) = OpenAcSession();
+        string prevDir = Directory.GetCurrentDirectory();
+        try
+        {
+            if (Directory.Exists(AutoCountDir))
+                Directory.SetCurrentDirectory(AutoCountDir);
+
+            if (!_subProjectStarted)
+            {
+                try
+                {
+                    var meAsm = Assembly.LoadFrom(Path.Combine(AutoCountDir, "AutoCount.MainEntry.dll"));
+                    Type[] meTypes;
+                    try { meTypes = meAsm.GetTypes(); }
+                    catch (ReflectionTypeLoadException rtle) { meTypes = rtle.Types.Where(x => x != null).ToArray()!; }
+                    foreach (var mt in meTypes)
+                    {
+                        var spm = mt.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance)
+                            .FirstOrDefault(m => m.Name == "SubProjectStartup");
+                        if (spm == null) continue;
+                        object? target = spm.IsStatic ? null : mt.GetProperty("Default", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
+                        if (!spm.IsStatic && target == null) continue;
+                        var ps = spm.GetParameters();
+                        if (ps.Length == 1 && ps[0].ParameterType.IsAssignableFrom(userSessionType))
+                        {
+                            spm.Invoke(target, new object[] { userSession });
+                            _subProjectStarted = true;
+                            break;
+                        }
+                        if (ps.Length == 0)
+                        {
+                            spm.Invoke(target, null);
+                            _subProjectStarted = true;
+                            break;
+                        }
+                    }
+                }
+                catch (Exception spEx)
+                {
+                    debugSamples.Add($"SubProjectStartup ERR:{spEx.InnerException?.Message ?? spEx.Message}");
+                }
+                _subProjectStarted = true;
+            }
+        }
+        finally
+        {
+            try { Directory.SetCurrentDirectory(prevDir); } catch { }
+        }
+
         var docAsm = Assembly.LoadFrom(Path.Combine(AutoCountDir, dllName));
         var cmdType = docAsm.GetType(cmdClassName) ?? throw new Exception($"{cmdClassName} not found");
         var cmd = cmdType.GetMethod("Create", new[] { userSessionType, dbSettingType })?.Invoke(null, new[] { userSession, dbSetting })
