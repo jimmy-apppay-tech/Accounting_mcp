@@ -1392,6 +1392,8 @@ class AutoCountCloudAdapter(AccountingAdapter):
                     default_sales_acc = acc_rows[0].get("accNo") or acc_rows[0].get("accountNo")
             except AutoCountAPIError:
                 pass
+            if not default_sales_acc:
+                default_sales_acc = "500-0000"
 
         enriched_lines: list[dict[str, Any]] = []
         for line in lines:
