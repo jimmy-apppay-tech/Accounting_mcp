@@ -257,7 +257,7 @@ class XeroGatewayMiddleware:
             return
 
         if method == "GET" and path == "/bridge/version":
-            ver_path = Path(__file__).resolve().parents[1] / "adapters" / "autocount_desktop" / "bridge" / "release" / "version.json"
+            ver_path = Path(__file__).resolve().parent / "bridge_release" / "version.json"
             if not ver_path.is_file():
                 raw = json.dumps({"error": "No bridge release published"}).encode("utf-8")
                 await send({"type": "http.response.start", "status": 404, "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(raw)).encode("latin1"))]})
@@ -275,7 +275,7 @@ class XeroGatewayMiddleware:
             return
 
         if method == "GET" and path == "/bridge/download":
-            exe_path = Path(__file__).resolve().parents[1] / "adapters" / "autocount_desktop" / "bridge" / "release" / "AutoCountBridge.exe"
+            exe_path = Path(__file__).resolve().parent / "bridge_release" / "AutoCountBridge.exe"
             if not exe_path.is_file():
                 raw = json.dumps({"error": "Bridge binary not found"}).encode("utf-8")
                 await send({"type": "http.response.start", "status": 404, "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(raw)).encode("latin1"))]})
