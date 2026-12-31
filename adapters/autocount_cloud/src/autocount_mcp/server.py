@@ -986,17 +986,51 @@ def create_app(
         if cust_name and debtor_name.lower() != cust_name.lower():
             warnings.append(f"Fuzzy customer match: '{cust_name}' -> {debtor_name} ({debtor_code})")
 
-        # 2. Match items
+        # 2. Match items using word-overlap scoring across catalog
+        cat_res = await resolved_adapter.find_products(page=1, limit=50)
+        cat_rows = [
+            (r.get("product") if isinstance(r.get("product"), dict) else r)
+            for r in (cat_res.get("data") or [])
+            if isinstance(r, dict)
+        ]
+
+        def _best_product(query_name: str, target_price: float | None) -> dict[str, Any] | None:
+            q_tokens = set(re.findall(r"[a-z0-9]+", query_name.lower()))
+            best_row, best_score = None, -1.0
+            for p in cat_rows:
+                pname = str(p.get("productName") or p.get("description") or "")
+                pcode = str(p.get("productCode") or "")
+                if q_tokens and pcode.lower() in q_tokens:
+                    return p
+                p_tokens = set(re.findall(r"[a-z0-9]+", pname.lower()))
+                overlap = len(q_tokens & p_tokens)
+                if overlap == 0:
+                    continue
+                score = float(overlap) * 10.0 - float(len(p_tokens - q_tokens)) * 0.1
+                if target_price is not None and p.get("price") is not None:
+                    try:
+                        if abs(float(p["price"]) - float(target_price)) < 0.01:
+                            score += 2.0
+                    except (TypeError, ValueError):
+                        pass
+                if score > best_score:
+                    best_score = score
+                    best_row = p
+            return best_row
+
         mapped_lines: list[dict[str, Any]] = []
         unmatched: list[str] = []
         for it in raw_items:
             iname = str(it.get("name") or "").strip()
-            p_res = await resolved_adapter.find_products(search_text=iname, page=1, limit=5) if iname else {"data": []}
-            p_rows = p_res.get("data") or []
-            if not p_rows:
+            tprice = float(it["unit_price"]) if it.get("unit_price") is not None else None
+            p0 = _best_product(iname, tprice) if iname else None
+            if not p0:
+                p_res = await resolved_adapter.find_products(search_text=iname, page=1, limit=5) if iname else {"data": []}
+                p_rows = p_res.get("data") or []
+                p0 = (p_rows[0].get("product") if isinstance(p_rows[0].get("product"), dict) else p_rows[0]) if p_rows else None
+            if not p0:
                 unmatched.append(iname or "(blank item)")
                 continue
-            p0 = p_rows[0].get("product") if isinstance(p_rows[0].get("product"), dict) else p_rows[0]
             pcode = str(p0.get("productCode") or "")
             pname = str(p0.get("productName") or iname)
             if iname and pname.lower() != iname.lower():
