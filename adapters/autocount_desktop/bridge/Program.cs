@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 class Program
 {
-    public const string BridgeVersion = "1.0.11";
+    public const string BridgeVersion = "1.0.12";
     static bool _subProjectStarted = false;
     static readonly string Server = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_SERVER") ?? @"(local)\A2006";
     public static readonly string Database = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_DATABASE") ?? "AED_DEMO";
@@ -755,16 +755,16 @@ class Program
 
         var docSpecs = new[]
         {
-            ("IV", "AutoCount.Sales.dll", "AutoCount.Invoicing.Sales.Invoice.InvoiceCommand", "Invoice"),
-            ("SO", "AutoCount.Sales.dll", "AutoCount.Invoicing.Sales.SalesOrder.SalesOrderCommand", "Sales Order"),
-            ("DO", "AutoCount.Sales.dll", "AutoCount.Invoicing.Sales.DeliveryOrder.DeliveryOrderCommand", "Delivery Order"),
-            ("QT", "AutoCount.Sales.dll", "AutoCount.Invoicing.Sales.Quotation.QuotationCommand", "Quotation"),
-            ("CN", "AutoCount.Sales.dll", "AutoCount.Invoicing.Sales.CreditNote.CreditNoteCommand", "Credit Note"),
-            ("PI", "AutoCount.Purchase.dll", "AutoCount.Invoicing.Purchase.PurchaseInvoice.PurchaseInvoiceCommand", "Purchase Invoice")
+            ("IV", "AutoCount.Sales.dll", "AutoCount.Invoicing.Sales.Invoice.InvoiceListingReport", "Invoice"),
+            ("SO", "AutoCount.Sales.dll", "AutoCount.Invoicing.Sales.SalesOrder.SalesOrderListingReport", "Sales Order"),
+            ("DO", "AutoCount.Sales.dll", "AutoCount.Invoicing.Sales.DeliveryOrder.DeliveryOrderListingReport", "Delivery Order"),
+            ("QT", "AutoCount.Sales.dll", "AutoCount.Invoicing.Sales.Quotation.QuotationListingReport", "Quotation"),
+            ("CN", "AutoCount.Sales.dll", "AutoCount.Invoicing.Sales.CreditNote.CreditNoteListingReport", "Credit Note"),
+            ("PI", "AutoCount.Purchase.dll", "AutoCount.Invoicing.Purchase.PurchaseInvoice.PurchaseInvoiceListingReport", "Purchase Invoice")
         };
 
         string? dllName = null;
-        string? cmdClassName = null;
+        string? reportClassName = null;
         string? reportType = null;
         foreach (var (tbl, dll, cls, rt) in docSpecs)
         {
@@ -772,12 +772,12 @@ class Program
             if (found.Count > 0)
             {
                 dllName = dll;
-                cmdClassName = cls;
+                reportClassName = cls;
                 reportType = rt;
                 break;
             }
         }
-        if (dllName == null || cmdClassName == null || reportType == null)
+        if (dllName == null || reportClassName == null || reportType == null)
             throw new Exception($"Document '{docNo}' not found.");
 
         var candidates = new List<string>();
@@ -792,8 +792,7 @@ class Program
         // Confirmed system report name first (e.g., "Invoice", "Sales Order", etc.)
         AddCandidate(reportType);
 
-        // 1 & 2. Schema-agnostic scan of DefaultReport and Report tables
-        var debugSamples = new List<string>();
+        // Also check custom report names in DefaultReport and Report tables (text-only columns)
         foreach (var tblName in new[] { "DefaultReport", "Report" })
         {
             try
@@ -806,7 +805,6 @@ class Program
                 if (cols.Count == 0) continue;
                 string colList = string.Join(", ", cols.Select(c => $"[{c}]"));
                 var rows = Query($"SELECT TOP 100 {colList} FROM [{tblName}]");
-                int addedSamples = 0;
                 foreach (var r in rows)
                 {
                     bool matches = r.Values.Any(v => (v?.ToString() ?? "").IndexOf(reportType, StringComparison.OrdinalIgnoreCase) >= 0);
@@ -821,29 +819,12 @@ class Program
                                 AddCandidate(valStr);
                         }
                     }
-                    if (addedSamples < 5)
-                    {
-                        var summary = string.Join(", ", r.Where(kv => kv.Value != null && !(kv.Value is byte[]) && (kv.Value.ToString()?.Length ?? 0) < 60).Select(kv => $"{kv.Key}={kv.Value}"));
-                        debugSamples.Add($"{tblName}:{{{summary}}}");
-                        addedSamples++;
-                    }
-                }
-                if (addedSamples == 0 && tblName == "DefaultReport")
-                {
-                    foreach (var r in rows.Take(3))
-                    {
-                        var summary = string.Join(", ", r.Where(kv => kv.Value != null && !(kv.Value is byte[]) && (kv.Value.ToString()?.Length ?? 0) < 60).Select(kv => $"{kv.Key}={kv.Value}"));
-                        debugSamples.Add($"SAMPLE {tblName}:{{{summary}}}");
-                    }
                 }
             }
-            catch (Exception ex)
-            {
-                debugSamples.Add($"{tblName} ERR:{ex.Message}");
-            }
+            catch { }
         }
 
-        var (_, userSessionType, dbSettingType, userSession, dbSetting) = OpenAcSession();
+        var (_, userSessionType, _, userSession, _) = OpenAcSession();
         string prevDir = Directory.GetCurrentDirectory();
         if (Directory.Exists(AutoCountDir))
             Directory.SetCurrentDirectory(AutoCountDir);
@@ -851,114 +832,46 @@ class Program
         string tmpPdf = Path.Combine(Path.GetTempPath(), $"ac_{Guid.NewGuid():N}.pdf");
         try
         {
-            if (!_subProjectStarted)
+            var docAsm = Assembly.LoadFrom(Path.Combine(AutoCountDir, dllName));
+            var reportClassType = docAsm.GetType(reportClassName) ?? throw new Exception($"{reportClassName} not found");
+            var createMethod = reportClassType.GetMethod("Create", new[] { userSessionType }) ?? throw new Exception($"{reportClassName}.Create not found");
+            var reportObj = createMethod.Invoke(null, new[] { userSession }) ?? throw new Exception($"{reportClassName}.Create returned null");
+            var exportByName = reportClassType.GetMethods(BindingFlags.Public | BindingFlags.Instance)
+                .FirstOrDefault(m => m.Name == "ExportByReportName" && m.GetParameters().Length == 4 && m.GetParameters()[0].ParameterType == typeof(string))
+                ?? throw new Exception($"{reportClassName}.ExportByReportName(string, string, ExportFormat, string) not found");
+            var pdfFmt = Enum.Parse(exportByName.GetParameters()[2].ParameterType, "Pdf");
+
+            string? lastErr = null;
+            string? usedReport = null;
+            foreach (var cand in candidates)
             {
                 try
                 {
-                    var meAsm = Assembly.LoadFrom(Path.Combine(AutoCountDir, "AutoCount.MainEntry.dll"));
-                    Type[] meTypes;
-                    try { meTypes = meAsm.GetTypes(); }
-                    catch (ReflectionTypeLoadException rtle) { meTypes = rtle.Types.Where(x => x != null).ToArray()!; }
-                    foreach (var mt in meTypes)
+                    if (File.Exists(tmpPdf)) File.Delete(tmpPdf);
+                    exportByName.Invoke(reportObj, new object[] { docNo, tmpPdf, pdfFmt, cand });
+                    if (File.Exists(tmpPdf) && new FileInfo(tmpPdf).Length > 0)
                     {
-                        var spm = mt.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance)
-                            .FirstOrDefault(m => m.Name == "SubProjectStartup");
-                        if (spm == null) continue;
-                        object? target = spm.IsStatic
-                            ? null
-                            : mt.GetProperty("Default", BindingFlags.Public | BindingFlags.Static)?.GetValue(null)
-                              ?? Activator.CreateInstance(mt);
-                        var ps = spm.GetParameters();
-                        if (ps.Length == 1 && ps[0].ParameterType.IsAssignableFrom(userSessionType))
-                        {
-                            spm.Invoke(target, new object[] { userSession });
-                            _subProjectStarted = true;
-                            debugSamples.Add($"SubProjectStartup OK:{mt.FullName}");
-                            break;
-                        }
-                        if (ps.Length == 0)
-                        {
-                            spm.Invoke(target, null);
-                            _subProjectStarted = true;
-                            debugSamples.Add($"SubProjectStartup OK:{mt.FullName}()");
-                            break;
-                        }
+                        usedReport = cand;
+                        break;
                     }
                 }
-                catch (Exception spEx)
+                catch (Exception ex)
                 {
-                    debugSamples.Add($"SubProjectStartup ERR:{spEx.InnerException?.Message ?? spEx.Message}");
-                }
-                _subProjectStarted = true;
-            }
-
-            var docAsm = Assembly.LoadFrom(Path.Combine(AutoCountDir, dllName));
-        var cmdType = docAsm.GetType(cmdClassName) ?? throw new Exception($"{cmdClassName} not found");
-        var cmd = cmdType.GetMethod("Create", new[] { userSessionType, dbSettingType })?.Invoke(null, new[] { userSession, dbSetting })
-            ?? throw new Exception($"{cmdClassName}.Create failed");
-        var viewMethod = cmdType.GetMethod("View", new[] { typeof(string) }) ?? throw new Exception($"{cmdClassName}.View(string) not found");
-        var doc = viewMethod.Invoke(cmd, new object[] { docNo }) ?? throw new Exception($"Document '{docNo}' could not be loaded via SDK.");
-
-        var uiAsm = Assembly.LoadFrom(Path.Combine(AutoCountDir, "AutoCount.UI.dll"));
-        var reportToolType = uiAsm.GetType("AutoCount.Report.ReportTool") ?? throw new Exception("AutoCount.Report.ReportTool not found");
-        var exportFmtType = uiAsm.GetType("AutoCount.Report.ExportFormat") ?? throw new Exception("AutoCount.Report.ExportFormat not found");
-        var exportMethod = reportToolType.GetMethods(BindingFlags.Public | BindingFlags.Static)
-            .FirstOrDefault(m => m.Name == "ExportReportByName" && m.GetParameters().Length == 7)
-            ?? throw new Exception("ReportTool.ExportReportByName not found");
-
-        var exportParams = exportMethod.GetParameters();
-        var basicOptType = exportParams[3].ParameterType;
-        var reportOption = Activator.CreateInstance(basicOptType)!;
-        var reportInfoType = exportParams[4].ParameterType;
-        var reportInfo = Activator.CreateInstance(reportInfoType, reportType, "", "", "");
-
-        // 4. Built-in AutoCount defaults
-        string[] builtins = reportType switch
-        {
-            "Invoice" => new[] { "Standard Invoice", "Full Tax Invoice", "Invoice (Item)", "Invoice" },
-            "Sales Order" => new[] { "Standard Sales Order", "Sales Order" },
-            "Delivery Order" => new[] { "Standard Delivery Order", "Delivery Order" },
-            "Quotation" => new[] { "Standard Quotation", "Quotation" },
-            "Credit Note" => new[] { "Standard Credit Note", "Credit Note" },
-            "Purchase Invoice" => new[] { "Standard Purchase Invoice", "Purchase Invoice" },
-            _ => new[] { reportType }
-        };
-        foreach (var b in builtins) AddCandidate(b);
-
-        var pdfFmt = Enum.Parse(exportFmtType, "Pdf");
-        string? lastErr = null;
-        string? usedReport = null;
-        foreach (var cand in candidates)
-        {
-            try
-            {
-                if (File.Exists(tmpPdf)) File.Delete(tmpPdf);
-                exportMethod.Invoke(null, new object?[] { cand, doc, userSession, reportOption, reportInfo, tmpPdf, pdfFmt });
-                if (File.Exists(tmpPdf) && new FileInfo(tmpPdf).Length > 0)
-                {
-                    usedReport = cand;
-                    break;
+                    lastErr = ex.InnerException?.Message ?? ex.Message;
                 }
             }
-            catch (Exception ex)
+
+            if (usedReport == null)
+                throw new Exception($"No matching report found for '{reportType}' via {reportClassName}. Tried: [{string.Join(", ", candidates)}]. Last error: {lastErr}");
+
+            var pdfBytes = File.ReadAllBytes(tmpPdf);
+            return new Dictionary<string, object?>
             {
-                lastErr = ex.InnerException?.Message ?? ex.Message;
-            }
-        }
-
-        if (usedReport == null)
-        {
-            throw new Exception($"No matching report found for '{reportType}'. Tried: [{string.Join(", ", candidates)}]. Samples: [{string.Join(" | ", debugSamples)}]. Last error: {lastErr}");
-        }
-
-        var pdfBytes = File.ReadAllBytes(tmpPdf);
-        return new Dictionary<string, object?>
-        {
-            ["ok"] = true,
-            ["doc_no"] = docNo,
-            ["report_name"] = usedReport,
-            ["pdf_base64"] = Convert.ToBase64String(pdfBytes)
-        };
+                ["ok"] = true,
+                ["doc_no"] = docNo,
+                ["report_name"] = usedReport,
+                ["pdf_base64"] = Convert.ToBase64String(pdfBytes)
+            };
         }
         finally
         {
