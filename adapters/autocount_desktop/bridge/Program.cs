@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 class Program
 {
-    public const string BridgeVersion = "1.0.3";
+    public const string BridgeVersion = "1.0.4";
     static readonly string Server = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_SERVER") ?? @"(local)\A2006";
     public static readonly string Database = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_DATABASE") ?? "AED_DEMO";
     static readonly string? User = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_USER");
@@ -72,6 +72,12 @@ class Program
                     return;
                 }
 
+                if (!manual)
+                {
+                    Log("REQ", $"Update v{remoteVer} available (current v{BridgeVersion}) — click Update to install.");
+                    return;
+                }
+
                 Log("REQ", $"New version available: v{remoteVer} (current v{BridgeVersion}). Updating...");
                 string currentExe = Application.ExecutablePath;
                 string exeDir = Path.GetDirectoryName(currentExe) ?? AppDomain.CurrentDomain.BaseDirectory;
@@ -96,15 +102,14 @@ class Program
                     }
                 }
 
+                int pid = Process.GetCurrentProcess().Id;
                 Log("OK", $"Downloaded v{remoteVer}. Restarting to apply update...");
-                var psi = new ProcessStartInfo("cmd.exe", $"/c timeout /t 2 /nobreak >nul & move /Y \"{newExe}\" \"{currentExe}\" & start \"\" \"{currentExe}\"")
+                var psi = new ProcessStartInfo("cmd.exe", $"/c taskkill /F /PID {pid} >nul 2>&1 & ping 127.0.0.1 -n 2 >nul & move /Y \"{newExe}\" \"{currentExe}\" & start \"\" \"{currentExe}\"")
                 {
                     CreateNoWindow = true,
                     UseShellExecute = false
                 };
                 Process.Start(psi);
-                Application.Exit();
-                Environment.Exit(0);
             }
             catch (Exception ex)
             {
