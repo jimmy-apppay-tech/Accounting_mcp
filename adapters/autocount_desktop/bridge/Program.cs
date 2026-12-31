@@ -542,6 +542,93 @@ class Program
         throw new Exception($"Document '{docNo}' not found.");
     }
 
+    static Dictionary<string, object?> ExportNativeDocPdfViaSdk(string docNo)
+    {
+        if (string.IsNullOrWhiteSpace(docNo))
+            throw new ArgumentException("doc_no is required.");
+        docNo = docNo.Trim();
+
+        var docSpecs = new[]
+        {
+            ("IV", "AutoCount.Sales.dll", "AutoCount.Invoicing.Sales.Invoice.InvoiceCommand", "Invoice"),
+            ("SO", "AutoCount.Sales.dll", "AutoCount.Invoicing.Sales.SalesOrder.SalesOrderCommand", "Sales Order"),
+            ("DO", "AutoCount.Sales.dll", "AutoCount.Invoicing.Sales.DeliveryOrder.DeliveryOrderCommand", "Delivery Order"),
+            ("QT", "AutoCount.Sales.dll", "AutoCount.Invoicing.Sales.Quotation.QuotationCommand", "Quotation"),
+            ("CN", "AutoCount.Sales.dll", "AutoCount.Invoicing.Sales.CreditNote.CreditNoteCommand", "Credit Note")
+        };
+
+        string? dllName = null;
+        string? cmdClassName = null;
+        string? reportType = null;
+        foreach (var (tbl, dll, cls, rt) in docSpecs)
+        {
+            var found = Query($"SELECT TOP 1 DocNo FROM {tbl} WHERE DocNo = @docNo", new SqlParameter("@docNo", docNo));
+            if (found.Count > 0)
+            {
+                dllName = dll;
+                cmdClassName = cls;
+                reportType = rt;
+                break;
+            }
+        }
+        if (dllName == null || cmdClassName == null || reportType == null)
+            throw new Exception($"Document '{docNo}' not found.");
+
+        string reportName = reportType;
+        try
+        {
+            var repRows = Query(
+                "SELECT TOP 1 ReportName FROM Report WHERE ReportType = @rt ORDER BY IsDefault DESC, ReportName ASC",
+                new SqlParameter("@rt", reportType)
+            );
+            if (repRows.Count > 0 && repRows[0].TryGetValue("ReportName", out var rn) && !string.IsNullOrWhiteSpace(rn?.ToString()))
+                reportName = rn!.ToString()!.Trim();
+        }
+        catch { }
+
+        var (_, userSessionType, dbSettingType, userSession, dbSetting) = OpenAcSession();
+        var docAsm = Assembly.LoadFrom(Path.Combine(AutoCountDir, dllName));
+        var cmdType = docAsm.GetType(cmdClassName) ?? throw new Exception($"{cmdClassName} not found");
+        var cmd = cmdType.GetMethod("Create", new[] { userSessionType, dbSettingType })?.Invoke(null, new[] { userSession, dbSetting })
+            ?? throw new Exception($"{cmdClassName}.Create failed");
+        var viewMethod = cmdType.GetMethod("View", new[] { typeof(string) }) ?? throw new Exception($"{cmdClassName}.View(string) not found");
+        var doc = viewMethod.Invoke(cmd, new object[] { docNo }) ?? throw new Exception($"Document '{docNo}' could not be loaded via SDK.");
+
+        var uiAsm = Assembly.LoadFrom(Path.Combine(AutoCountDir, "AutoCount.UI.dll"));
+        var reportToolType = uiAsm.GetType("AutoCount.Report.ReportTool") ?? throw new Exception("AutoCount.Report.ReportTool not found");
+        var basicOptType = uiAsm.GetType("AutoCount.Report.BasicReportOption");
+        var exportFmtType = uiAsm.GetType("AutoCount.Report.ExportFormat") ?? throw new Exception("AutoCount.Report.ExportFormat not found");
+        var exportMethod = reportToolType.GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .FirstOrDefault(m => m.Name == "ExportReportByName" && m.GetParameters().Length == 7)
+            ?? throw new Exception("ReportTool.ExportReportByName not found");
+
+        object? reportOption = null;
+        if (basicOptType != null)
+        {
+            try { reportOption = Activator.CreateInstance(basicOptType); } catch { }
+        }
+        var pdfFmt = Enum.Parse(exportFmtType, "Pdf");
+        string tmpPdf = Path.Combine(Path.GetTempPath(), $"ac_{Guid.NewGuid():N}.pdf");
+        try
+        {
+            exportMethod.Invoke(null, new object?[] { reportName, doc, userSession, reportOption, null, tmpPdf, pdfFmt });
+            if (!File.Exists(tmpPdf))
+                throw new Exception($"Native report export produced no PDF file (report='{reportName}').");
+            var pdfBytes = File.ReadAllBytes(tmpPdf);
+            return new Dictionary<string, object?>
+            {
+                ["ok"] = true,
+                ["doc_no"] = docNo,
+                ["report_name"] = reportName,
+                ["pdf_base64"] = Convert.ToBase64String(pdfBytes)
+            };
+        }
+        finally
+        {
+            try { if (File.Exists(tmpPdf)) File.Delete(tmpPdf); } catch { }
+        }
+    }
+
     static void StartServer()
     {
         try
@@ -601,6 +688,32 @@ class Program
                                     catch (Exception ex) when ((ex.InnerException?.Message ?? ex.Message).Contains("AutoCount Server"))
                                     {
                                         staResult = RunSdk();
+                                    }
+                                }
+                                catch (Exception ex) { staEx = ex; }
+                            });
+                            t.SetApartmentState(ApartmentState.STA);
+                            t.Start();
+                            t.Join();
+                            if (staEx != null) throw staEx;
+                            result = staResult!;
+                        }
+                    }
+                    else if (method == "GET" && path == "/doc-pdf")
+                    {
+                        string docNo = ctx.Request.QueryString["doc_no"] ?? "";
+                        lock (SdkLock)
+                        {
+                            object? staResult = null;
+                            Exception? staEx = null;
+                            var t = new Thread(() =>
+                            {
+                                try
+                                {
+                                    try { staResult = ExportNativeDocPdfViaSdk(docNo); }
+                                    catch (Exception ex) when ((ex.InnerException?.Message ?? ex.Message).Contains("AutoCount Server"))
+                                    {
+                                        staResult = ExportNativeDocPdfViaSdk(docNo);
                                     }
                                 }
                                 catch (Exception ex) { staEx = ex; }

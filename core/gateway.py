@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
 import sys
@@ -263,6 +264,28 @@ class XeroGatewayMiddleware:
             try:
                 if not doc_no:
                     raise ValueError("doc_no is required")
+                safe_name = "".join(c for c in doc_no if c.isalnum() or c in "-_") or "document"
+                # Prefer native AutoCount report PDF from desktop bridge
+                try:
+                    st_nat, nat_txt = await self._call_bridge(cid, "GET", f"/doc-pdf?doc_no={quote(doc_no)}")
+                    nat_data = json.loads(nat_txt or "{}")
+                    if st_nat == 200 and nat_data.get("pdf_base64"):
+                        pdf_bytes = base64.b64decode(nat_data["pdf_base64"])
+                        await send({
+                            "type": "http.response.start",
+                            "status": 200,
+                            "headers": [
+                                (b"content-type", b"application/pdf"),
+                                (b"content-disposition", f'inline; filename="{safe_name}.pdf"'.encode("latin1")),
+                                (b"content-length", str(len(pdf_bytes)).encode("latin1")),
+                            ],
+                        })
+                        await send({"type": "http.response.body", "body": pdf_bytes})
+                        return
+                except Exception:
+                    pass
+
+                # Fallback to generated PDF via /doc-detail
                 st_code, body_txt = await self._call_bridge(cid, "GET", f"/doc-detail?doc_no={quote(doc_no)}")
                 data = json.loads(body_txt or "{}")
                 if st_code >= 400 or data.get("error"):
@@ -283,7 +306,6 @@ class XeroGatewayMiddleware:
                     {"master": data.get("master") or {}, "details": data.get("details") or []},
                     title=data.get("title") or "INVOICE",
                 )
-                safe_name = "".join(c for c in doc_no if c.isalnum() or c in "-_") or "document"
                 await send({
                     "type": "http.response.start",
                     "status": 200,
