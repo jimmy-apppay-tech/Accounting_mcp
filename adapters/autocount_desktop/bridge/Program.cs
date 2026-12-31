@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 class Program
 {
-    public const string BridgeVersion = "1.0.6";
+    public const string BridgeVersion = "1.0.7";
     static readonly string Server = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_SERVER") ?? @"(local)\A2006";
     public static readonly string Database = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_DATABASE") ?? "AED_DEMO";
     static readonly string? User = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_USER");
@@ -788,29 +788,49 @@ class Program
                 candidates.Add(t);
         }
 
-        // 1. UserReport table
-        try
+        // 1 & 2. Schema-agnostic scan of DefaultReport and Report tables
+        var debugSamples = new List<string>();
+        foreach (var tblName in new[] { "DefaultReport", "Report" })
         {
-            var urRows = Query(
-                "SELECT TOP 5 ReportName FROM UserReport WHERE ReportType LIKE @rt ORDER BY ReportName ASC",
-                new SqlParameter("@rt", $"%{reportType}%")
-            );
-            foreach (var r in urRows)
-                if (r.TryGetValue("ReportName", out var rn)) AddCandidate(rn?.ToString());
+            try
+            {
+                var rows = Query($"SELECT TOP 100 * FROM {tblName}");
+                int addedSamples = 0;
+                foreach (var r in rows)
+                {
+                    bool matches = r.Values.Any(v => (v?.ToString() ?? "").IndexOf(reportType, StringComparison.OrdinalIgnoreCase) >= 0);
+                    if (!matches) continue;
+                    foreach (var kv in r)
+                    {
+                        if (kv.Key.IndexOf("Name", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            (kv.Key.IndexOf("Report", StringComparison.OrdinalIgnoreCase) >= 0 && kv.Key.IndexOf("Type", StringComparison.OrdinalIgnoreCase) < 0))
+                        {
+                            var valStr = kv.Value?.ToString()?.Trim();
+                            if (!string.IsNullOrWhiteSpace(valStr) && valStr.Length < 100)
+                                AddCandidate(valStr);
+                        }
+                    }
+                    if (addedSamples < 5)
+                    {
+                        var summary = string.Join(", ", r.Where(kv => kv.Value != null && !(kv.Value is byte[]) && (kv.Value.ToString()?.Length ?? 0) < 60).Select(kv => $"{kv.Key}={kv.Value}"));
+                        debugSamples.Add($"{tblName}:{{{summary}}}");
+                        addedSamples++;
+                    }
+                }
+                if (addedSamples == 0 && tblName == "DefaultReport")
+                {
+                    foreach (var r in rows.Take(3))
+                    {
+                        var summary = string.Join(", ", r.Where(kv => kv.Value != null && !(kv.Value is byte[]) && (kv.Value.ToString()?.Length ?? 0) < 60).Select(kv => $"{kv.Key}={kv.Value}"));
+                        debugSamples.Add($"SAMPLE {tblName}:{{{summary}}}");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                debugSamples.Add($"{tblName} ERR:{ex.Message}");
+            }
         }
-        catch { }
-
-        // 2. Report table
-        try
-        {
-            var repRows = Query(
-                "SELECT TOP 5 ReportName FROM Report WHERE ReportType LIKE @rt ORDER BY ReportName ASC",
-                new SqlParameter("@rt", $"%{reportType}%")
-            );
-            foreach (var r in repRows)
-                if (r.TryGetValue("ReportName", out var rn)) AddCandidate(rn?.ToString());
-        }
-        catch { }
 
         var (_, userSessionType, dbSettingType, userSession, dbSetting) = OpenAcSession();
         var docAsm = Assembly.LoadFrom(Path.Combine(AutoCountDir, dllName));
@@ -892,14 +912,7 @@ class Program
 
             if (usedReport == null)
             {
-                string tablesInfo = "";
-                try
-                {
-                    var tRows = Query("SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME LIKE '%Report%'");
-                    tablesInfo = string.Join(", ", tRows.Select(r => r["TABLE_NAME"]?.ToString() ?? ""));
-                }
-                catch { }
-                throw new Exception($"No matching report found for '{reportType}'. Tried: [{string.Join(", ", candidates)}]. Report tables: [{tablesInfo}]. Last error: {lastErr}");
+                throw new Exception($"No matching report found for '{reportType}'. Tried: [{string.Join(", ", candidates)}]. Samples: [{string.Join(" | ", debugSamples)}]. Last error: {lastErr}");
             }
 
             var pdfBytes = File.ReadAllBytes(tmpPdf);
