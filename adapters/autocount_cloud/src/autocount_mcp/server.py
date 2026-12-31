@@ -951,6 +951,7 @@ def create_app(
     _last_po_state: dict[str, Any] = {}
 
     async def po_prepare(request: Request) -> JSONResponse:
+        import re
         import uuid
         body = await request.json()
         cust_name = str(body.get("customer_name") or "").strip()
