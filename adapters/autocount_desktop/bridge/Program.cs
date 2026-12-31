@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 class Program
 {
-    public const string BridgeVersion = "1.0.10";
+    public const string BridgeVersion = "1.0.11";
     static bool _subProjectStarted = false;
     static readonly string Server = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_SERVER") ?? @"(local)\A2006";
     public static readonly string Database = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_DATABASE") ?? "AED_DEMO";
@@ -911,26 +911,6 @@ class Program
         var reportOption = Activator.CreateInstance(basicOptType)!;
         var reportInfoType = exportParams[4].ParameterType;
         var reportInfo = Activator.CreateInstance(reportInfoType, reportType, "", "", "");
-
-        // 3. ReportTool.SelectReport
-        var selectMethod = reportToolType.GetMethod("SelectReport", BindingFlags.Public | BindingFlags.Static);
-        if (selectMethod != null)
-        {
-            try
-            {
-                var selected = selectMethod.Invoke(null, new object?[] { reportType, doc, userSession, true, reportOption });
-                if (selected is System.Collections.IEnumerable list)
-                {
-                    foreach (var item in list)
-                    {
-                        if (item == null) continue;
-                        var nProp = item.GetType().GetProperty("Name") ?? item.GetType().GetProperty("ReportName");
-                        AddCandidate(nProp?.GetValue(item)?.ToString() ?? item.ToString());
-                    }
-                }
-            }
-            catch { }
-        }
 
         // 4. Built-in AutoCount defaults
         string[] builtins = reportType switch
