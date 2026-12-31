@@ -256,6 +256,44 @@ class XeroGatewayMiddleware:
             await send({"type": "http.response.body", "body": raw})
             return
 
+        if method == "GET" and path == "/bridge/version":
+            ver_path = Path(__file__).resolve().parents[1] / "adapters" / "autocount_desktop" / "bridge" / "release" / "version.json"
+            if not ver_path.is_file():
+                raw = json.dumps({"error": "No bridge release published"}).encode("utf-8")
+                await send({"type": "http.response.start", "status": 404, "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(raw)).encode("latin1"))]})
+                await send({"type": "http.response.body", "body": raw})
+                return
+            meta = json.loads(ver_path.read_text(encoding="utf-8"))
+            payload = {
+                "version": str(meta.get("version") or ""),
+                "sha256": str(meta.get("sha256") or ""),
+                "url": "https://accounting-mcp-p07d.onrender.com/bridge/download",
+            }
+            raw = json.dumps(payload).encode("utf-8")
+            await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(raw)).encode("latin1"))]})
+            await send({"type": "http.response.body", "body": raw})
+            return
+
+        if method == "GET" and path == "/bridge/download":
+            exe_path = Path(__file__).resolve().parents[1] / "adapters" / "autocount_desktop" / "bridge" / "release" / "AutoCountBridge.exe"
+            if not exe_path.is_file():
+                raw = json.dumps({"error": "Bridge binary not found"}).encode("utf-8")
+                await send({"type": "http.response.start", "status": 404, "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(raw)).encode("latin1"))]})
+                await send({"type": "http.response.body", "body": raw})
+                return
+            exe_bytes = exe_path.read_bytes()
+            await send({
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [
+                    (b"content-type", b"application/octet-stream"),
+                    (b"content-disposition", b'attachment; filename="AutoCountBridge.exe"'),
+                    (b"content-length", str(len(exe_bytes)).encode("latin1")),
+                ],
+            })
+            await send({"type": "http.response.body", "body": exe_bytes})
+            return
+
         if method == "GET" and path in ("/invoice/pdf", "/desktop/pdf"):
             qs = parse_qs(scope.get("query_string", b"").decode("utf-8", errors="ignore"))
             doc_no = (qs.get("doc_no") or [""])[0].strip()

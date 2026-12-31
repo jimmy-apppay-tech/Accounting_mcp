@@ -7,6 +7,7 @@ using System.IO;
 using System.Net;
 using System.Net.WebSockets;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -15,6 +16,7 @@ using System.Windows.Forms;
 
 class Program
 {
+    public const string BridgeVersion = "1.0.1";
     static readonly string Server = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_SERVER") ?? @"(local)\A2006";
     public static readonly string Database = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_DATABASE") ?? "AED_DEMO";
     static readonly string? User = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_USER");
@@ -36,6 +38,83 @@ class Program
     static void Log(string level, string msg)
     {
         UI?.AppendLog(level, msg);
+    }
+
+    public static void CheckForUpdate(bool manual)
+    {
+        Task.Run(() =>
+        {
+            try
+            {
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                using var wc = new WebClient();
+                string baseUrl = GatewayUrl.TrimEnd('/');
+                string verJson = wc.DownloadString($"{baseUrl}/bridge/version");
+                var ser = new JavaScriptSerializer();
+                var info = ser.Deserialize<Dictionary<string, object>>(verJson) ?? new();
+                string remoteVer = info.TryGetValue("version", out var rv) ? rv?.ToString()?.Trim() ?? "" : "";
+                string dlUrl = info.TryGetValue("url", out var u) ? u?.ToString()?.Trim() ?? "" : "";
+                string expectedHash = info.TryGetValue("sha256", out var h) ? h?.ToString()?.Trim() ?? "" : "";
+
+                if (string.IsNullOrWhiteSpace(remoteVer) || string.IsNullOrWhiteSpace(dlUrl))
+                {
+                    if (manual) Log("ERR", "Update check failed: invalid version metadata.");
+                    return;
+                }
+
+                if (string.Equals(remoteVer, BridgeVersion, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (manual)
+                    {
+                        Log("OK", $"Already on latest version (v{BridgeVersion}).");
+                        UI?.BeginInvoke(() => MessageBox.Show($"Already up to date (v{BridgeVersion}).", "AutoCount Bridge Update", MessageBoxButtons.OK, MessageBoxIcon.Information));
+                    }
+                    return;
+                }
+
+                Log("REQ", $"New version available: v{remoteVer} (current v{BridgeVersion}). Updating...");
+                string currentExe = Application.ExecutablePath;
+                string exeDir = Path.GetDirectoryName(currentExe) ?? AppDomain.CurrentDomain.BaseDirectory;
+                string newExe = Path.Combine(exeDir, "AutoCountBridge.new.exe");
+
+                wc.DownloadFile(dlUrl, newExe);
+                if (!File.Exists(newExe) || new FileInfo(newExe).Length <= 10000)
+                {
+                    try { if (File.Exists(newExe)) File.Delete(newExe); } catch { }
+                    throw new Exception("Downloaded update file is missing or too small.");
+                }
+
+                if (!string.IsNullOrWhiteSpace(expectedHash))
+                {
+                    using var sha = SHA256.Create();
+                    using var fs = File.OpenRead(newExe);
+                    string actualHash = BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "").ToLowerInvariant();
+                    if (!string.Equals(actualHash, expectedHash.ToLowerInvariant(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        try { File.Delete(newExe); } catch { }
+                        throw new Exception("Update checksum mismatch.");
+                    }
+                }
+
+                Log("OK", $"Downloaded v{remoteVer}. Restarting to apply update...");
+                var psi = new ProcessStartInfo("cmd.exe", $"/c timeout /t 2 /nobreak >nul & move /Y \"{newExe}\" \"{currentExe}\" & start \"\" \"{currentExe}\"")
+                {
+                    CreateNoWindow = true,
+                    UseShellExecute = false
+                };
+                Process.Start(psi);
+                Application.Exit();
+                Environment.Exit(0);
+            }
+            catch (Exception ex)
+            {
+                if (manual)
+                {
+                    Log("ERR", $"Update failed: {ex.Message}");
+                    UI?.BeginInvoke(() => MessageBox.Show($"Update failed: {ex.Message}", "AutoCount Bridge Update", MessageBoxButtons.OK, MessageBoxIcon.Error));
+                }
+            }
+        });
     }
 
     static List<Dictionary<string, object?>> Query(string sql, params SqlParameter[] parameters)
@@ -814,7 +893,7 @@ class BridgeForm : Form
 
     public BridgeForm()
     {
-        Text = "AutoCount Bridge Manager";
+        Text = $"AutoCount Bridge Manager v{Program.BridgeVersion}";
         Size = new Size(580, 440);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
@@ -856,6 +935,10 @@ class BridgeForm : Form
         _copyLogsBtn.FlatAppearance.BorderColor = Color.FromArgb(209, 213, 219);
         _copyLogsBtn.Click += (_, _) => { if (_logBox.TextLength > 0) Clipboard.SetText(_logBox.Text); };
 
+        var updateBtn = new Button { Text = "Update", Location = new Point(256, 354), Size = new Size(84, 34), FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Color.FromArgb(37, 99, 235), Font = new Font("Segoe UI Semibold", 9f), Cursor = Cursors.Hand };
+        updateBtn.FlatAppearance.BorderColor = Color.FromArgb(191, 219, 254);
+        updateBtn.Click += (_, _) => Program.CheckForUpdate(true);
+
         var restartBtn = new Button { Text = "Restart", Location = new Point(348, 354), Size = new Size(96, 34), FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(17, 24, 39), ForeColor = Color.White, Font = new Font("Segoe UI Semibold", 9f), Cursor = Cursors.Hand };
         restartBtn.FlatAppearance.BorderSize = 0;
         restartBtn.Click += (_, _) => { Application.Restart(); Environment.Exit(0); };
@@ -868,7 +951,16 @@ class BridgeForm : Form
                 Application.Exit();
         };
 
-        Controls.AddRange(new Control[] { _toggleBtn, _copyLogsBtn, restartBtn, stopBtn });
+        Controls.AddRange(new Control[] { _toggleBtn, _copyLogsBtn, updateBtn, restartBtn, stopBtn });
+
+        var autoUpdateTimer = new System.Windows.Forms.Timer { Interval = 3000 };
+        autoUpdateTimer.Tick += (_, _) =>
+        {
+            autoUpdateTimer.Stop();
+            autoUpdateTimer.Dispose();
+            Program.CheckForUpdate(false);
+        };
+        autoUpdateTimer.Start();
 
         _logBox = new RichTextBox { Location = new Point(26, 402), Size = new Size(512, 130), ReadOnly = true, BackColor = Color.FromArgb(249, 250, 251), ForeColor = Color.FromArgb(31, 41, 55), BorderStyle = BorderStyle.FixedSingle, Font = new Font("Consolas", 8.5f), Visible = false };
         Controls.Add(_logBox);
