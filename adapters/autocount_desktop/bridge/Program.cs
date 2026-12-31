@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 class Program
 {
-    public const string BridgeVersion = "1.0.4";
+    public const string BridgeVersion = "1.0.5";
     static readonly string Server = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_SERVER") ?? @"(local)\A2006";
     public static readonly string Database = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_DATABASE") ?? "AED_DEMO";
     static readonly string? User = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_USER");
@@ -811,6 +811,29 @@ class Program
         var reportOption = Activator.CreateInstance(basicOptType)!;
         var reportInfoType = exportParams[4].ParameterType;
         var reportInfo = Activator.CreateInstance(reportInfoType, reportType, "", "", "");
+        var selectMethod = reportToolType.GetMethod("SelectReport", BindingFlags.Public | BindingFlags.Static);
+        if (selectMethod != null)
+        {
+            try
+            {
+                var selected = selectMethod.Invoke(null, new object?[] { reportType, doc, userSession, true, reportOption });
+                if (selected is System.Collections.IEnumerable list)
+                {
+                    foreach (var item in list)
+                    {
+                        if (item == null) continue;
+                        var nProp = item.GetType().GetProperty("Name") ?? item.GetType().GetProperty("ReportName");
+                        var resolvedName = nProp?.GetValue(item)?.ToString() ?? item.ToString();
+                        if (!string.IsNullOrWhiteSpace(resolvedName))
+                        {
+                            reportName = resolvedName.Trim();
+                            break;
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
         var pdfFmt = Enum.Parse(exportFmtType, "Pdf");
         string tmpPdf = Path.Combine(Path.GetTempPath(), $"ac_{Guid.NewGuid():N}.pdf");
         try
