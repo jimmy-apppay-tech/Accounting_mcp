@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 class Program
 {
-    public const string BridgeVersion = "1.0.9";
+    public const string BridgeVersion = "1.0.10";
     static bool _subProjectStarted = false;
     static readonly string Server = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_SERVER") ?? @"(local)\A2006";
     public static readonly string Database = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_DATABASE") ?? "AED_DEMO";
@@ -845,11 +845,12 @@ class Program
 
         var (_, userSessionType, dbSettingType, userSession, dbSetting) = OpenAcSession();
         string prevDir = Directory.GetCurrentDirectory();
+        if (Directory.Exists(AutoCountDir))
+            Directory.SetCurrentDirectory(AutoCountDir);
+
+        string tmpPdf = Path.Combine(Path.GetTempPath(), $"ac_{Guid.NewGuid():N}.pdf");
         try
         {
-            if (Directory.Exists(AutoCountDir))
-                Directory.SetCurrentDirectory(AutoCountDir);
-
             if (!_subProjectStarted)
             {
                 try
@@ -863,19 +864,23 @@ class Program
                         var spm = mt.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance)
                             .FirstOrDefault(m => m.Name == "SubProjectStartup");
                         if (spm == null) continue;
-                        object? target = spm.IsStatic ? null : mt.GetProperty("Default", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
-                        if (!spm.IsStatic && target == null) continue;
+                        object? target = spm.IsStatic
+                            ? null
+                            : mt.GetProperty("Default", BindingFlags.Public | BindingFlags.Static)?.GetValue(null)
+                              ?? Activator.CreateInstance(mt);
                         var ps = spm.GetParameters();
                         if (ps.Length == 1 && ps[0].ParameterType.IsAssignableFrom(userSessionType))
                         {
                             spm.Invoke(target, new object[] { userSession });
                             _subProjectStarted = true;
+                            debugSamples.Add($"SubProjectStartup OK:{mt.FullName}");
                             break;
                         }
                         if (ps.Length == 0)
                         {
                             spm.Invoke(target, null);
                             _subProjectStarted = true;
+                            debugSamples.Add($"SubProjectStartup OK:{mt.FullName}()");
                             break;
                         }
                     }
@@ -886,13 +891,8 @@ class Program
                 }
                 _subProjectStarted = true;
             }
-        }
-        finally
-        {
-            try { Directory.SetCurrentDirectory(prevDir); } catch { }
-        }
 
-        var docAsm = Assembly.LoadFrom(Path.Combine(AutoCountDir, dllName));
+            var docAsm = Assembly.LoadFrom(Path.Combine(AutoCountDir, dllName));
         var cmdType = docAsm.GetType(cmdClassName) ?? throw new Exception($"{cmdClassName} not found");
         var cmd = cmdType.GetMethod("Create", new[] { userSessionType, dbSettingType })?.Invoke(null, new[] { userSession, dbSetting })
             ?? throw new Exception($"{cmdClassName}.Create failed");
@@ -946,46 +946,44 @@ class Program
         foreach (var b in builtins) AddCandidate(b);
 
         var pdfFmt = Enum.Parse(exportFmtType, "Pdf");
-        string tmpPdf = Path.Combine(Path.GetTempPath(), $"ac_{Guid.NewGuid():N}.pdf");
         string? lastErr = null;
         string? usedReport = null;
-        try
+        foreach (var cand in candidates)
         {
-            foreach (var cand in candidates)
+            try
             {
-                try
+                if (File.Exists(tmpPdf)) File.Delete(tmpPdf);
+                exportMethod.Invoke(null, new object?[] { cand, doc, userSession, reportOption, reportInfo, tmpPdf, pdfFmt });
+                if (File.Exists(tmpPdf) && new FileInfo(tmpPdf).Length > 0)
                 {
-                    if (File.Exists(tmpPdf)) File.Delete(tmpPdf);
-                    exportMethod.Invoke(null, new object?[] { cand, doc, userSession, reportOption, reportInfo, tmpPdf, pdfFmt });
-                    if (File.Exists(tmpPdf) && new FileInfo(tmpPdf).Length > 0)
-                    {
-                        usedReport = cand;
-                        break;
-                    }
-                }
-                catch (Exception ex)
-                {
-                    lastErr = ex.InnerException?.Message ?? ex.Message;
+                    usedReport = cand;
+                    break;
                 }
             }
-
-            if (usedReport == null)
+            catch (Exception ex)
             {
-                throw new Exception($"No matching report found for '{reportType}'. Tried: [{string.Join(", ", candidates)}]. Samples: [{string.Join(" | ", debugSamples)}]. Last error: {lastErr}");
+                lastErr = ex.InnerException?.Message ?? ex.Message;
             }
+        }
 
-            var pdfBytes = File.ReadAllBytes(tmpPdf);
-            return new Dictionary<string, object?>
-            {
-                ["ok"] = true,
-                ["doc_no"] = docNo,
-                ["report_name"] = usedReport,
-                ["pdf_base64"] = Convert.ToBase64String(pdfBytes)
-            };
+        if (usedReport == null)
+        {
+            throw new Exception($"No matching report found for '{reportType}'. Tried: [{string.Join(", ", candidates)}]. Samples: [{string.Join(" | ", debugSamples)}]. Last error: {lastErr}");
+        }
+
+        var pdfBytes = File.ReadAllBytes(tmpPdf);
+        return new Dictionary<string, object?>
+        {
+            ["ok"] = true,
+            ["doc_no"] = docNo,
+            ["report_name"] = usedReport,
+            ["pdf_base64"] = Convert.ToBase64String(pdfBytes)
+        };
         }
         finally
         {
             try { if (File.Exists(tmpPdf)) File.Delete(tmpPdf); } catch { }
+            try { Directory.SetCurrentDirectory(prevDir); } catch { }
         }
     }
 

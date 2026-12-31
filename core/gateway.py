@@ -141,7 +141,9 @@ class XeroGatewayMiddleware:
             try:
                 payload = json.dumps({"id": req_id, "method": http_method, "path": endpoint, "body": body})
                 await ws_send({"type": "websocket.send", "text": payload})
-                return await asyncio.wait_for(fut, timeout=25)
+                return await asyncio.wait_for(fut, timeout=45)
+            except asyncio.TimeoutError:
+                raise RuntimeError("Bridge request timed out (45s)")
             finally:
                 self._ws_pending.pop(req_id, None)
 
