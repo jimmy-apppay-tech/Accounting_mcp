@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 class Program
 {
-    public const string BridgeVersion = "1.0.5";
+    public const string BridgeVersion = "1.0.6";
     static readonly string Server = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_SERVER") ?? @"(local)\A2006";
     public static readonly string Database = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_DATABASE") ?? "AED_DEMO";
     static readonly string? User = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_USER");
@@ -779,15 +779,36 @@ class Program
         if (dllName == null || cmdClassName == null || reportType == null)
             throw new Exception($"Document '{docNo}' not found.");
 
-        string reportName = reportType;
+        var candidates = new List<string>();
+        void AddCandidate(string? n)
+        {
+            if (string.IsNullOrWhiteSpace(n)) return;
+            string t = n!.Trim();
+            if (!candidates.Any(c => string.Equals(c, t, StringComparison.OrdinalIgnoreCase)))
+                candidates.Add(t);
+        }
+
+        // 1. UserReport table
+        try
+        {
+            var urRows = Query(
+                "SELECT TOP 5 ReportName FROM UserReport WHERE ReportType LIKE @rt ORDER BY ReportName ASC",
+                new SqlParameter("@rt", $"%{reportType}%")
+            );
+            foreach (var r in urRows)
+                if (r.TryGetValue("ReportName", out var rn)) AddCandidate(rn?.ToString());
+        }
+        catch { }
+
+        // 2. Report table
         try
         {
             var repRows = Query(
-                "SELECT TOP 1 ReportName FROM Report WHERE ReportType = @rt ORDER BY IsDefault DESC, ReportName ASC",
-                new SqlParameter("@rt", reportType)
+                "SELECT TOP 5 ReportName FROM Report WHERE ReportType LIKE @rt ORDER BY ReportName ASC",
+                new SqlParameter("@rt", $"%{reportType}%")
             );
-            if (repRows.Count > 0 && repRows[0].TryGetValue("ReportName", out var rn) && !string.IsNullOrWhiteSpace(rn?.ToString()))
-                reportName = rn!.ToString()!.Trim();
+            foreach (var r in repRows)
+                if (r.TryGetValue("ReportName", out var rn)) AddCandidate(rn?.ToString());
         }
         catch { }
 
@@ -811,6 +832,8 @@ class Program
         var reportOption = Activator.CreateInstance(basicOptType)!;
         var reportInfoType = exportParams[4].ParameterType;
         var reportInfo = Activator.CreateInstance(reportInfoType, reportType, "", "", "");
+
+        // 3. ReportTool.SelectReport
         var selectMethod = reportToolType.GetMethod("SelectReport", BindingFlags.Public | BindingFlags.Static);
         if (selectMethod != null)
         {
@@ -823,30 +846,68 @@ class Program
                     {
                         if (item == null) continue;
                         var nProp = item.GetType().GetProperty("Name") ?? item.GetType().GetProperty("ReportName");
-                        var resolvedName = nProp?.GetValue(item)?.ToString() ?? item.ToString();
-                        if (!string.IsNullOrWhiteSpace(resolvedName))
-                        {
-                            reportName = resolvedName.Trim();
-                            break;
-                        }
+                        AddCandidate(nProp?.GetValue(item)?.ToString() ?? item.ToString());
                     }
                 }
             }
             catch { }
         }
+
+        // 4. Built-in AutoCount defaults
+        string[] builtins = reportType switch
+        {
+            "Invoice" => new[] { "Standard Invoice", "Full Tax Invoice", "Invoice (Item)", "Invoice" },
+            "Sales Order" => new[] { "Standard Sales Order", "Sales Order" },
+            "Delivery Order" => new[] { "Standard Delivery Order", "Delivery Order" },
+            "Quotation" => new[] { "Standard Quotation", "Quotation" },
+            "Credit Note" => new[] { "Standard Credit Note", "Credit Note" },
+            "Purchase Invoice" => new[] { "Standard Purchase Invoice", "Purchase Invoice" },
+            _ => new[] { reportType }
+        };
+        foreach (var b in builtins) AddCandidate(b);
+
         var pdfFmt = Enum.Parse(exportFmtType, "Pdf");
         string tmpPdf = Path.Combine(Path.GetTempPath(), $"ac_{Guid.NewGuid():N}.pdf");
+        string? lastErr = null;
+        string? usedReport = null;
         try
         {
-            exportMethod.Invoke(null, new object?[] { reportName, doc, userSession, reportOption, reportInfo, tmpPdf, pdfFmt });
-            if (!File.Exists(tmpPdf))
-                throw new Exception($"Native report export produced no PDF file (report='{reportName}').");
+            foreach (var cand in candidates)
+            {
+                try
+                {
+                    if (File.Exists(tmpPdf)) File.Delete(tmpPdf);
+                    exportMethod.Invoke(null, new object?[] { cand, doc, userSession, reportOption, reportInfo, tmpPdf, pdfFmt });
+                    if (File.Exists(tmpPdf) && new FileInfo(tmpPdf).Length > 0)
+                    {
+                        usedReport = cand;
+                        break;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    lastErr = ex.InnerException?.Message ?? ex.Message;
+                }
+            }
+
+            if (usedReport == null)
+            {
+                string tablesInfo = "";
+                try
+                {
+                    var tRows = Query("SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME LIKE '%Report%'");
+                    tablesInfo = string.Join(", ", tRows.Select(r => r["TABLE_NAME"]?.ToString() ?? ""));
+                }
+                catch { }
+                throw new Exception($"No matching report found for '{reportType}'. Tried: [{string.Join(", ", candidates)}]. Report tables: [{tablesInfo}]. Last error: {lastErr}");
+            }
+
             var pdfBytes = File.ReadAllBytes(tmpPdf);
             return new Dictionary<string, object?>
             {
                 ["ok"] = true,
                 ["doc_no"] = docNo,
-                ["report_name"] = reportName,
+                ["report_name"] = usedReport,
                 ["pdf_base64"] = Convert.ToBase64String(pdfBytes)
             };
         }
