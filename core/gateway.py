@@ -303,47 +303,17 @@ class XeroGatewayMiddleware:
                 if not doc_no:
                     raise ValueError("doc_no is required")
                 safe_name = "".join(c for c in doc_no if c.isalnum() or c in "-_") or "document"
-                # Prefer native AutoCount report PDF from desktop bridge
-                try:
-                    st_nat, nat_txt = await self._call_bridge(cid, "GET", f"/doc-pdf?doc_no={quote(doc_no)}")
-                    nat_data = json.loads(nat_txt or "{}")
-                    if st_nat == 200 and nat_data.get("pdf_base64"):
-                        pdf_bytes = base64.b64decode(nat_data["pdf_base64"])
-                        await send({
-                            "type": "http.response.start",
-                            "status": 200,
-                            "headers": [
-                                (b"content-type", b"application/pdf"),
-                                (b"content-disposition", f'inline; filename="{safe_name}.pdf"'.encode("latin1")),
-                                (b"content-length", str(len(pdf_bytes)).encode("latin1")),
-                            ],
-                        })
-                        await send({"type": "http.response.body", "body": pdf_bytes})
-                        return
-                except Exception:
-                    pass
-
-                # Fallback to generated PDF via /doc-detail
-                st_code, body_txt = await self._call_bridge(cid, "GET", f"/doc-detail?doc_no={quote(doc_no)}")
-                data = json.loads(body_txt or "{}")
-                if st_code >= 400 or data.get("error"):
-                    err_msg = data.get("error") or f"Bridge returned HTTP {st_code}"
+                st_nat, nat_txt = await self._call_bridge(cid, "GET", f"/doc-pdf?doc_no={quote(doc_no)}")
+                nat_data = json.loads(nat_txt or "{}")
+                if st_nat != 200 or not nat_data.get("pdf_base64"):
+                    err_msg = str(nat_data.get("error") or f"Native AutoCount PDF export failed (HTTP {st_nat})")
                     raw = json.dumps({"error": err_msg}).encode("utf-8")
-                    out_status = 404 if "not found" in str(err_msg).lower() else 500
+                    out_status = 404 if "not found" in err_msg.lower() else 500
                     await send({"type": "http.response.start", "status": out_status, "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(raw)).encode("latin1"))]})
                     await send({"type": "http.response.body", "body": raw})
                     return
 
-                ac_cloud_src = str(Path(__file__).resolve().parents[1] / "adapters" / "autocount_cloud" / "src")
-                if ac_cloud_src not in sys.path:
-                    sys.path.insert(0, ac_cloud_src)
-                from autocount_mcp.pdf_invoice import render_invoice_pdf
-
-                pdf_bytes = render_invoice_pdf(
-                    data.get("company") or {},
-                    {"master": data.get("master") or {}, "details": data.get("details") or []},
-                    title=data.get("title") or "INVOICE",
-                )
+                pdf_bytes = base64.b64decode(nat_data["pdf_base64"])
                 await send({
                     "type": "http.response.start",
                     "status": 200,
