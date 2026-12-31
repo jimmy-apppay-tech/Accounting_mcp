@@ -216,8 +216,12 @@ def create_lite_write_mcp_server(
             h, enriched, missing = await adapter.prepare_sales_document(doc_type, header or {}, lines or [])
             if missing:
                 return {"status": "MISSING_FIELDS", "tool": "sales_create_document", "missing_fields": missing, "message": "Ask user for: " + ", ".join(missing)}
+            warnings = h.pop("_warnings", None)
             full_payload = {"action": "create", "type": doc_type, "header": h, "lines": enriched}
-            return await _execute_guarded_write(guard, operation_id=operation_id, tool_name="sales_create_document", payload=full_payload, dry_run=dry_run, confirmation_token=confirmation_token, fn=lambda: adapter.create_sales_document(doc_type, h, enriched))
+            res = await _execute_guarded_write(guard, operation_id=operation_id, tool_name="sales_create_document", payload=full_payload, dry_run=dry_run, confirmation_token=confirmation_token, fn=lambda: adapter.create_sales_document(doc_type, h, enriched))
+            if warnings and isinstance(res, dict):
+                res["warnings"] = warnings
+            return res
         full_payload = {"action": "edit", "type": doc_type, "doc_no": doc_no, "header_changes": header, "lines": lines}
         return await _execute_guarded_write(guard, operation_id=operation_id, tool_name="sales_edit_document", payload=full_payload, dry_run=dry_run, confirmation_token=confirmation_token, fn=lambda: adapter.edit_sales_document(doc_type, str(doc_no), header_changes=header, lines=lines))
 

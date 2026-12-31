@@ -1423,6 +1423,15 @@ class AutoCountCloudAdapter(AccountingAdapter):
                             ln["unit"] = p_inner["unit"]
                         if ln.get("unitPrice") is None and p_inner.get("price") is not None:
                             ln["unitPrice"] = p_inner["price"]
+                        elif ln.get("unitPrice") is not None and p_inner.get("price") is not None:
+                            try:
+                                if abs(float(ln["unitPrice"]) - float(p_inner["price"])) > 0.01:
+                                    ln["_price_warning"] = (
+                                        f"Price mismatch on {p_code}: input RM{float(ln['unitPrice']):.2f} "
+                                        f"vs AutoCount catalog RM{float(p_inner['price']):.2f}"
+                                    )
+                            except (TypeError, ValueError):
+                                pass
                 except AutoCountAPIError:
                     pass
 
@@ -1469,6 +1478,35 @@ class AutoCountCloudAdapter(AccountingAdapter):
                         ln.pop("taxCode", None)
             except AutoCountAPIError:
                 pass
+
+        warnings: list[str] = [str(ln.pop("_price_warning")) for ln in enriched_lines if ln.get("_price_warning")]
+        if doc_type in ("order", "invoice") and h.get("ref") and debtor_code:
+            try:
+                existing_docs = await self.find_sales_documents(doc_type, page=1, limit=20, customer_code=str(debtor_code))
+                ref_u = str(h["ref"]).strip().upper()
+                for row in existing_docs.get("data", []):
+                    r_master = row.get("master") if isinstance(row.get("master"), dict) else row
+                    if str(r_master.get("ref") or "").strip().upper() == ref_u:
+                        warnings.append(f"Duplicate ref '{h['ref']}' already exists on {r_master.get('docNo')}")
+                        break
+            except Exception:
+                pass
+        p_codes = [str(ln["productCode"]) for ln in enriched_lines if ln.get("productCode")]
+        if doc_type in ("order", "invoice") and p_codes:
+            try:
+                bal_res = await self.check_stock_balance(p_codes, page=1)
+                bal_map = {
+                    str(b.get("productCode") or b.get("stockCode") or "").upper(): float(b.get("balanceQty") or b.get("qty") or 0)
+                    for b in bal_res.get("data", []) if isinstance(b, dict)
+                }
+                for ln in enriched_lines:
+                    pc = str(ln.get("productCode") or "").upper()
+                    if pc in bal_map and float(ln.get("qty") or 0) > bal_map[pc]:
+                        warnings.append(f"Low stock on {pc}: ordered {ln.get('qty')} > available {bal_map[pc]:g}")
+            except Exception:
+                pass
+        if warnings:
+            h["_warnings"] = warnings
 
         missing: list[str] = []
         if customer_not_found:
@@ -1591,6 +1629,15 @@ class AutoCountCloudAdapter(AccountingAdapter):
                             ln["unit"] = p_inner["unit"]
                         if ln.get("unitPrice") is None and p_inner.get("price") is not None:
                             ln["unitPrice"] = p_inner["price"]
+                        elif ln.get("unitPrice") is not None and p_inner.get("price") is not None:
+                            try:
+                                if abs(float(ln["unitPrice"]) - float(p_inner["price"])) > 0.01:
+                                    ln["_price_warning"] = (
+                                        f"Price mismatch on {p_code}: input RM{float(ln['unitPrice']):.2f} "
+                                        f"vs AutoCount catalog RM{float(p_inner['price']):.2f}"
+                                    )
+                            except (TypeError, ValueError):
+                                pass
                 except AutoCountAPIError:
                     pass
 
@@ -1822,6 +1869,7 @@ class AutoCountCloudAdapter(AccountingAdapter):
                 f"Unsupported sales doc_type '{doc_type}'. Expected: quotation, invoice, credit_note."
             )
         h, enriched_lines, _ = await self.prepare_sales_document(doc_type, header, lines)
+        h.pop("_warnings", None)
         res = await self._create_document(path, h, enriched_lines, auto_fill=auto_fill)
 
         doc_no = (
