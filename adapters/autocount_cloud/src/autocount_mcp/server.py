@@ -946,6 +946,102 @@ def create_app(
             return JSONResponse({"text": "📋 Recent Audit Log\n\n" + "\n".join(lines)})
         return JSONResponse({"text": f"Unknown quick action: {action}"}, status_code=400)
 
+    async def po_prepare(request: Request) -> JSONResponse:
+        import uuid
+        body = await request.json()
+        cust_name = str(body.get("customer_name") or "").strip()
+        cust_email = str(body.get("customer_email") or "").strip()
+        po_no = str(body.get("po_no") or "").strip()
+        raw_items = body.get("items") or []
+        warnings: list[str] = []
+
+        # 1. Match customer (fuzzy)
+        cust_rows = []
+        for q in (cust_name, cust_email):
+            if q:
+                res = await resolved_adapter.find_customers(search_text=q, page=1, limit=5)
+                cust_rows = res.get("data") or []
+                if cust_rows:
+                    break
+        if not cust_rows:
+            if not cust_name:
+                return JSONResponse({"needs_approval": False, "telegram_text": "⚠️ Could not identify customer from the PO email."})
+            new_cust, c_missing = await resolved_adapter.prepare_party("customer", "create", {"companyName": cust_name, "emailAddress": cust_email or None})
+            if c_missing:
+                return JSONResponse({"needs_approval": False, "telegram_text": "⚠️ Missing customer details: " + ", ".join(c_missing)})
+            draft = write_guard.issue_dry_run(
+                operation_id=f"po-cust-{uuid.uuid4().hex[:10]}",
+                tool_name="contact_save_customer",
+                payload={"action": "create", "code": None, "payload": new_cust},
+            )
+            return JSONResponse({
+                "needs_approval": True,
+                "draft_id": draft["draft_id"],
+                "telegram_text": f"New customer from PO {po_no or ''}:\n{cust_name}" + (f" ({cust_email})" if cust_email else "") + "\n\nTap Approve to create this customer first.",
+            })
+
+        c0 = cust_rows[0].get("debtor") if isinstance(cust_rows[0].get("debtor"), dict) else cust_rows[0]
+        debtor_code = str(c0.get("accNo") or c0.get("AccNo") or "")
+        debtor_name = str(c0.get("companyName") or cust_name)
+        if cust_name and debtor_name.lower() != cust_name.lower():
+            warnings.append(f"Fuzzy customer match: '{cust_name}' -> {debtor_name} ({debtor_code})")
+
+        # 2. Match items
+        mapped_lines: list[dict[str, Any]] = []
+        unmatched: list[str] = []
+        for it in raw_items:
+            iname = str(it.get("name") or "").strip()
+            p_res = await resolved_adapter.find_products(search_text=iname, page=1, limit=5) if iname else {"data": []}
+            p_rows = p_res.get("data") or []
+            if not p_rows:
+                unmatched.append(iname or "(blank item)")
+                continue
+            p0 = p_rows[0].get("product") if isinstance(p_rows[0].get("product"), dict) else p_rows[0]
+            pcode = str(p0.get("productCode") or "")
+            pname = str(p0.get("productName") or iname)
+            if iname and pname.lower() != iname.lower():
+                warnings.append(f"Fuzzy item match: '{iname}' -> {pname} ({pcode})")
+            line_dict: dict[str, Any] = {"productCode": pcode, "description": pname, "qty": float(it.get("qty") or 1)}
+            if it.get("unit"):
+                line_dict["unit"] = str(it["unit"])
+            if it.get("unit_price") is not None:
+                line_dict["unitPrice"] = float(it["unit_price"])
+            mapped_lines.append(line_dict)
+
+        if unmatched or not mapped_lines:
+            return JSONResponse({
+                "needs_approval": False,
+                "telegram_text": f"⚠️ Received PO {po_no} from {debtor_name}, but could not match item(s): {', '.join(unmatched) or 'none listed'}.",
+            })
+
+        # 3. Prepare Sales Order + collect server warnings
+        h, enriched, missing = await resolved_adapter.prepare_sales_document(
+            "order", {"debtorCode": debtor_code, **({"ref": po_no} if po_no else {})}, mapped_lines
+        )
+        srv_warnings = h.pop("_warnings", []) or []
+        warnings.extend(srv_warnings)
+        if missing:
+            return JSONResponse({"needs_approval": False, "telegram_text": "⚠️ Missing fields for PO: " + ", ".join(missing)})
+
+        draft = write_guard.issue_dry_run(
+            operation_id=f"po-so-{uuid.uuid4().hex[:10]}",
+            tool_name="sales_create_document",
+            payload={"action": "create", "type": "order", "header": h, "lines": enriched},
+        )
+        total = sum(float(ln.get("qty") or 0) * float(ln.get("unitPrice") or 0) for ln in enriched)
+        line_txt = "\n".join(
+            f"{i}. {ln.get('description') or ln.get('productCode')} — {ln.get('qty'):g} {ln.get('unit') or ''} × RM{float(ln.get('unitPrice') or 0):,.2f} = RM{float(ln.get('qty') or 0) * float(ln.get('unitPrice') or 0):,.2f}"
+            for i, ln in enumerate(enriched, 1)
+        )
+        warn_txt = ("\n\n" + "\n".join(f"⚠️ {w}" for w in warnings)) if warnings else ""
+        msg = (
+            f"Incoming PO {po_no or '(no ref)'} -> Sales Order ready to save:\n\n"
+            f"{debtor_name} ({debtor_code})\n"
+            f"Date: {h.get('docDate')} | Terms: {h.get('creditTerm', 'C.O.D.')}\n\n"
+            f"{line_txt}\n\nTotal: RM{total:,.2f}{warn_txt}\n\nTap Approve to save."
+        )
+        return JSONResponse({"needs_approval": True, "draft_id": draft["draft_id"], "telegram_text": msg})
+
     routes = [
         *read_http.routes,
         *read_sse.routes,
@@ -958,6 +1054,7 @@ def create_app(
         Route("/drafts/{draft_id}/approve", approve_draft, methods=["POST"]),
         Route("/drafts/{draft_id}/cancel", cancel_draft, methods=["POST"]),
         Route("/quick/{action}", quick_action, methods=["GET"]),
+        Route("/po/prepare", po_prepare, methods=["POST"]),
     ]
     app = Starlette(routes=routes, lifespan=_lifespan)
     try:
