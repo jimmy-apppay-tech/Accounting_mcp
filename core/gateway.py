@@ -296,7 +296,7 @@ class XeroGatewayMiddleware:
             await send({"type": "http.response.body", "body": exe_bytes})
             return
 
-        if method == "GET" and path in ("/invoice/pdf", "/desktop/pdf"):
+        if method == "GET" and (path == "/desktop/pdf" or (path == "/invoice/pdf" and any(k.lower() == b"x-company-id" for k, _ in scope.get("headers", [])))):
             qs = parse_qs(scope.get("query_string", b"").decode("utf-8", errors="ignore"))
             doc_no = (qs.get("doc_no") or [""])[0].strip()
             headers = {k.decode("latin1").lower(): v.decode("latin1") for k, v in scope.get("headers", [])}

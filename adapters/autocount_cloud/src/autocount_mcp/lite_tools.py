@@ -41,10 +41,18 @@ def create_lite_read_mcp_server(
         limit: int = 20,
     ) -> dict[str, Any]:
         """Search customers, products, or accounting documents."""
-        if entity in ("customer", "supplier"):
-            return await adapter.find_or_view_party(entity, code=account_no or doc_no, search=search, page=page, limit=limit)
+        if entity == "customer":
+            if account_no or doc_no:
+                return await adapter.view_customer(account_no or doc_no)
+            return await adapter.find_customers(page=page, limit=limit, search_text=search)
+        if entity == "supplier":
+            if account_no or doc_no:
+                return await adapter.view_supplier(account_no or doc_no)
+            return await adapter.find_suppliers(page=page, limit=limit, search_text=search)
         if entity == "product":
-            return await adapter.find_or_view_product(code=doc_no, search=search, page=page, limit=limit)
+            if doc_no:
+                return await adapter.view_product(doc_no)
+            return await adapter.find_products(page=page, limit=limit, search_text=search)
         if entity in ("tax_code", "payment_method"):
             return await adapter.find_lookup_data(entity, page=page, limit=limit)
         sales_map = {"quotation": "quotation", "sales_order": "order", "delivery_order": "delivery_order", "sales_invoice": "invoice", "credit_note": "credit_note"}
@@ -100,13 +108,16 @@ def create_lite_read_mcp_server(
         code: str | None = None,
     ) -> dict[str, Any]:
         """Run ageing, sales summary, stock, or e-invoice report."""
+        from datetime import date as _d
         if report == "ageing":
-            return await adapter.report_ageing(party_type, as_of=as_of, code=code)
+            return await adapter.report_ageing(party_type, as_of or _d.today().isoformat(), code=code)
         if report == "sales_summary":
-            return await adapter.report_sales_summary(date_from or "2026-01-01", date_to or "2026-12-31")
+            return await adapter.report_sales_summary(date_from or f"{_d.today().year}-{_d.today().month:02d}-01", date_to or _d.today().isoformat())
         if report == "einvoice_readiness":
-            return await adapter.report_einvoice_readiness(party_type, code=code)
-        return await adapter.get_stock_balance(product_code=code)
+            if not code:
+                return await adapter.einvoice_find_pending("invoice", page=1, limit=20)
+            return await adapter.einvoice_check_readiness("invoice", code)
+        return await adapter.check_stock_balance([code] if code else [], page=1)
 
     @mcp.tool()
     async def get_outstanding(acc_no: str, doc_date: str | None = None) -> dict[str, Any]:
