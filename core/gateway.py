@@ -496,16 +496,59 @@ class XeroGatewayMiddleware:
                 },
                 {
                     "name": "create_sales_doc",
-                    "description": "Create SO, DO, or IV (pass confirmed=false for Approve button)",
+                    "description": "Create SO, DO, IV, QT, or CN (confirmed=false for Approve button)",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "doc_type": {"type": "string", "enum": ["SO", "DO", "IV"]},
+                            "doc_type": {"type": "string", "enum": ["SO", "DO", "IV", "QT", "CN"]},
                             "debtor_code": {"type": "string"},
                             "items": {"type": "array", "items": {"type": "object", "properties": {"item_code": {"type": "string"}, "qty": {"type": "number"}, "unit_price": {"type": "number"}}}},
                             "confirmed": {"type": "boolean"},
                         },
                         "required": ["doc_type", "debtor_code", "items"],
+                    },
+                },
+                {
+                    "name": "create_creditor",
+                    "description": "Create supplier (confirmed=false for Approve button)",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "acc_no": {"type": "string"},
+                            "company_name": {"type": "string"},
+                            "currency_code": {"type": "string"},
+                            "credit_limit": {"type": "number"},
+                            "confirmed": {"type": "boolean"},
+                        },
+                        "required": ["company_name"],
+                    },
+                },
+                {
+                    "name": "create_purchase_invoice",
+                    "description": "Create supplier bill / restock (confirmed=false for Approve button)",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "creditor_code": {"type": "string"},
+                            "items": {"type": "array", "items": {"type": "object", "properties": {"item_code": {"type": "string"}, "qty": {"type": "number"}, "unit_price": {"type": "number"}, "uom": {"type": "string"}}}},
+                            "confirmed": {"type": "boolean"},
+                        },
+                        "required": ["creditor_code", "items"],
+                    },
+                },
+                {
+                    "name": "create_ar_payment",
+                    "description": "Record customer payment (confirmed=false for Approve button)",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "debtor_code": {"type": "string"},
+                            "amount": {"type": "number"},
+                            "payment_method": {"type": "string"},
+                            "description": {"type": "string"},
+                            "confirmed": {"type": "boolean"},
+                        },
+                        "required": ["debtor_code", "amount"],
                     },
                 },
                 {
@@ -529,14 +572,25 @@ class XeroGatewayMiddleware:
             tool_name = params.get("name", "")
             args = params.get("arguments") or {}
             if tool_name == "create_sales_doc":
-                doc_map = {"SO": "create_sales_order", "DO": "create_delivery_order", "IV": "create_invoice"}
+                doc_map = {
+                    "SO": "create_sales_order", "SALES_ORDER": "create_sales_order",
+                    "DO": "create_delivery_order", "DELIVERY_ORDER": "create_delivery_order",
+                    "IV": "create_invoice", "INVOICE": "create_invoice",
+                    "QT": "create_quotation", "QUOTATION": "create_quotation",
+                    "CN": "create_credit_note", "CREDIT_NOTE": "create_credit_note",
+                }
                 tool_name = doc_map.get(str(args.get("doc_type", "")).upper(), "create_invoice")
             write_endpoints = {
                 "create_debtor": "/debtors",
+                "create_creditor": "/creditors",
                 "create_item": "/items",
                 "create_sales_order": "/sales-orders",
                 "create_delivery_order": "/delivery-orders",
                 "create_invoice": "/invoices",
+                "create_quotation": "/quotations",
+                "create_credit_note": "/credit-notes",
+                "create_purchase_invoice": "/purchase-invoices",
+                "create_ar_payment": "/ar-payments",
                 "stock_adjustment": "/stock-adjustments",
             }
             if tool_name in write_endpoints:

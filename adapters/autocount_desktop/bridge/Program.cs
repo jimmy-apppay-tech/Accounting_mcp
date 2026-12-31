@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 class Program
 {
-    public const string BridgeVersion = "1.0.1";
+    public const string BridgeVersion = "1.0.2";
     static readonly string Server = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_SERVER") ?? @"(local)\A2006";
     public static readonly string Database = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_DATABASE") ?? "AED_DEMO";
     static readonly string? User = Environment.GetEnvironmentVariable("AUTOCOUNT_SQL_USER");
@@ -260,6 +260,126 @@ class Program
         if (rows.Count > 0 && rows[0]["AccNo"]?.ToString() is string last && int.TryParse(last.Substring(5), out int n))
             return $"300-A{(n + 1):D3}";
         return "300-A001";
+    }
+
+    static string NextCreditorCode()
+    {
+        var rows = Query("SELECT TOP 1 AccNo FROM Creditor WHERE AccNo LIKE '400-A[0-9][0-9][0-9]%' ORDER BY AccNo DESC");
+        if (rows.Count > 0 && rows[0]["AccNo"]?.ToString() is string last && int.TryParse(last.Substring(5), out int n))
+            return $"400-A{(n + 1):D3}";
+        return "400-A001";
+    }
+
+    static Dictionary<string, object?> CreateCreditorViaSdk(Dictionary<string, object> body)
+    {
+        string accNo = body.TryGetValue("acc_no", out var a) ? a?.ToString()?.Trim() ?? "" : "";
+        if (string.IsNullOrWhiteSpace(accNo) || accNo.Equals("AUTO", StringComparison.OrdinalIgnoreCase))
+            accNo = NextCreditorCode();
+        string companyName = body.TryGetValue("company_name", out var c) ? c?.ToString()?.Trim() ?? "" : "";
+        string currency = body.TryGetValue("currency_code", out var cur) ? cur?.ToString() ?? "MYR" : "MYR";
+        decimal creditLimit = body.TryGetValue("credit_limit", out var cl) && decimal.TryParse(cl?.ToString(), out var clv) ? clv : 30000m;
+        if (string.IsNullOrWhiteSpace(companyName))
+            throw new ArgumentException("company_name is required.");
+
+        var (_, userSessionType, dbSettingType, userSession, dbSetting) = OpenAcSession();
+        var acctAsm = Assembly.LoadFrom(Path.Combine(AutoCountDir, "AutoCount.Accounting.dll"));
+        var cmdType = acctAsm.GetType("AutoCount.ARAP.Creditor.CreditorDataAccess") ?? throw new Exception("CreditorDataAccess not found");
+        var cmd = cmdType.GetMethod("Create", new[] { userSessionType, dbSettingType })?.Invoke(null, new[] { userSession, dbSetting });
+        var creditor = cmdType.GetMethod("NewCreditor")?.Invoke(cmd, null) ?? throw new Exception("NewCreditor failed");
+
+        void SetProp(string name, object val) => creditor.GetType().GetProperty(name)?.SetValue(creditor, val);
+        SetProp("ControlAccount", "400-0000");
+        SetProp("AccNo", accNo);
+        SetProp("CompanyName", companyName);
+        SetProp("CurrencyCode", currency);
+        SetProp("CreditLimit", creditLimit);
+
+        var saveMethod = cmdType.GetMethod("SaveCreditor", new[] { creditor.GetType(), typeof(string) }) ?? throw new Exception("SaveCreditor not found");
+        saveMethod.Invoke(cmd, new[] { creditor, AcUser });
+        return new Dictionary<string, object?> { ["ok"] = true, ["acc_no"] = accNo, ["company_name"] = companyName };
+    }
+
+    static Dictionary<string, object?> CreatePurchaseInvoiceViaSdk(Dictionary<string, object> body)
+    {
+        string creditorCode = body.TryGetValue("creditor_code", out var cc) ? cc?.ToString()?.Trim() ?? "" : "";
+        if (string.IsNullOrWhiteSpace(creditorCode))
+            throw new ArgumentException("creditor_code is required.");
+
+        var (_, userSessionType, dbSettingType, userSession, dbSetting) = OpenAcSession();
+        var purAsm = Assembly.LoadFrom(Path.Combine(AutoCountDir, "AutoCount.Purchase.dll"));
+        var cmdType = purAsm.GetType("AutoCount.Invoicing.Purchase.PurchaseInvoice.PurchaseInvoiceCommand") ?? throw new Exception("PurchaseInvoiceCommand not found");
+        var cmd = cmdType.GetMethod("Create", new[] { userSessionType, dbSettingType })?.Invoke(null, new[] { userSession, dbSetting });
+        var doc = cmdType.GetMethod("AddNew", Type.EmptyTypes)?.Invoke(cmd, null) ?? throw new Exception("AddNew failed");
+
+        doc.GetType().GetProperty("CreditorCode")?.SetValue(doc, creditorCode);
+        InitDocDates(doc);
+
+        if (body.TryGetValue("items", out var itemsObj) && itemsObj is System.Collections.IEnumerable itemsList)
+        {
+            var addDetail = doc.GetType().GetMethod("AddDetail", Type.EmptyTypes) ?? throw new Exception("AddDetail not found");
+            int lineCount = 0;
+            foreach (var entry in itemsList)
+            {
+                if (entry is not Dictionary<string, object> lineDict) continue;
+                string ic = lineDict.TryGetValue("item_code", out var icObj) ? icObj?.ToString()?.Trim() ?? "" : "";
+                decimal qv = lineDict.TryGetValue("qty", out var qObj) && decimal.TryParse(qObj?.ToString(), out var qParsed) ? qParsed : 0m;
+                if (string.IsNullOrWhiteSpace(ic) || qv <= 0m)
+                    throw new ArgumentException("Each line item requires item_code and qty > 0.");
+
+                var detail = addDetail.Invoke(doc, null)!;
+                InitDocDates(detail);
+                detail.GetType().GetProperty("ItemCode")?.SetValue(detail, ic);
+                string uom = ResolveItemUom(ic, lineDict.TryGetValue("uom", out var uObj) ? uObj?.ToString() : null);
+                detail.GetType().GetProperty("UOM")?.SetValue(detail, uom);
+                detail.GetType().GetProperty("Qty")?.SetValue(detail, qv);
+                if (lineDict.TryGetValue("unit_price", out var up) && decimal.TryParse(up?.ToString(), out var upv))
+                    detail.GetType().GetProperty("UnitPrice")?.SetValue(detail, upv);
+                lineCount++;
+            }
+            if (lineCount == 0) throw new ArgumentException("At least one line item is required.");
+        }
+        else
+        {
+            throw new ArgumentException("items array is required.");
+        }
+
+        InitDocDates(doc);
+        var saveMethod = cmdType.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+            .FirstOrDefault(m => m.Name == "SaveData" && m.GetParameters().Length == 1)
+            ?? throw new Exception("PurchaseInvoiceCommand.SaveData not found");
+        saveMethod.Invoke(cmd, new[] { doc });
+        string? docNo = doc.GetType().GetProperty("DocNo")?.GetValue(doc)?.ToString();
+        return new Dictionary<string, object?> { ["ok"] = true, ["doc_no"] = docNo, ["creditor_code"] = creditorCode };
+    }
+
+    static Dictionary<string, object?> CreateARPaymentViaSdk(Dictionary<string, object> body)
+    {
+        string debtorCode = body.TryGetValue("debtor_code", out var dc) ? dc?.ToString()?.Trim() ?? "" : "";
+        decimal amount = body.TryGetValue("amount", out var am) && decimal.TryParse(am?.ToString(), out var amv) ? amv : 0m;
+        if (string.IsNullOrWhiteSpace(debtorCode) || amount <= 0m)
+            throw new ArgumentException("debtor_code and amount > 0 are required.");
+        string method = body.TryGetValue("payment_method", out var pm) && !string.IsNullOrWhiteSpace(pm?.ToString()) ? pm!.ToString()!.Trim() : "CASH";
+        string desc = body.TryGetValue("description", out var ds) && !string.IsNullOrWhiteSpace(ds?.ToString()) ? ds!.ToString()!.Trim() : "Payment received";
+
+        var (_, userSessionType, dbSettingType, userSession, dbSetting) = OpenAcSession();
+        var acctAsm = Assembly.LoadFrom(Path.Combine(AutoCountDir, "AutoCount.Accounting.dll"));
+        var cmdType = acctAsm.GetType("AutoCount.ARAP.ARPayment.ARPaymentDataAccess") ?? throw new Exception("ARPaymentDataAccess not found");
+        var cmd = cmdType.GetMethod("Create", new[] { userSessionType, dbSettingType })?.Invoke(null, new[] { userSession, dbSetting });
+        var payment = cmdType.GetMethod("NewARPayment", Type.EmptyTypes)?.Invoke(cmd, null) ?? throw new Exception("NewARPayment failed");
+
+        payment.GetType().GetProperty("DebtorCode")?.SetValue(payment, debtorCode);
+        payment.GetType().GetProperty("DocDate")?.SetValue(payment, DateTime.Today);
+        payment.GetType().GetProperty("Description")?.SetValue(payment, desc);
+
+        var dtl = payment.GetType().GetMethod("NewDetail", Type.EmptyTypes)?.Invoke(payment, null) ?? throw new Exception("NewDetail failed");
+        dtl.GetType().GetProperty("PaymentMethod")?.SetValue(dtl, method);
+        dtl.GetType().GetProperty("PaymentAmt")?.SetValue(dtl, amount);
+
+        InitDocDates(payment);
+        var saveMethod = cmdType.GetMethod("SaveARPayment", new[] { payment.GetType(), typeof(string) }) ?? throw new Exception("SaveARPayment not found");
+        saveMethod.Invoke(cmd, new[] { payment, AcUser });
+        string? docNo = payment.GetType().GetProperty("DocNo")?.GetValue(payment)?.ToString();
+        return new Dictionary<string, object?> { ["ok"] = true, ["doc_no"] = docNo, ["debtor_code"] = debtorCode, ["amount"] = amount };
     }
 
     static Dictionary<string, object?> CreateDebtorViaSdk(Dictionary<string, object> body)
@@ -633,7 +753,8 @@ class Program
             ("SO", "AutoCount.Sales.dll", "AutoCount.Invoicing.Sales.SalesOrder.SalesOrderCommand", "Sales Order"),
             ("DO", "AutoCount.Sales.dll", "AutoCount.Invoicing.Sales.DeliveryOrder.DeliveryOrderCommand", "Delivery Order"),
             ("QT", "AutoCount.Sales.dll", "AutoCount.Invoicing.Sales.Quotation.QuotationCommand", "Quotation"),
-            ("CN", "AutoCount.Sales.dll", "AutoCount.Invoicing.Sales.CreditNote.CreditNoteCommand", "Credit Note")
+            ("CN", "AutoCount.Sales.dll", "AutoCount.Invoicing.Sales.CreditNote.CreditNoteCommand", "Credit Note"),
+            ("PI", "AutoCount.Purchase.dll", "AutoCount.Invoicing.Purchase.PurchaseInvoice.PurchaseInvoiceCommand", "Purchase Invoice")
         };
 
         string? dllName = null;
@@ -741,7 +862,7 @@ class Program
                 {
                     object result;
                     int status = 200;
-                    if (method == "POST" && path is "/debtors" or "/items" or "/sales-orders" or "/delivery-orders" or "/invoices" or "/stock-adjustments")
+                    if (method == "POST" && path is "/debtors" or "/items" or "/sales-orders" or "/delivery-orders" or "/invoices" or "/stock-adjustments" or "/quotations" or "/credit-notes" or "/purchase-invoices" or "/creditors" or "/ar-payments")
                     {
                         using var sr = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
                         var body = json.Deserialize<Dictionary<string, object>>(sr.ReadToEnd()) ?? new();
@@ -758,6 +879,11 @@ class Program
                                     "/sales-orders" => CreateSalesDocViaSdk("AutoCount.Invoicing.Sales.SalesOrder.SalesOrderCommand", body),
                                     "/delivery-orders" => CreateSalesDocViaSdk("AutoCount.Invoicing.Sales.DeliveryOrder.DeliveryOrderCommand", body),
                                     "/invoices" => CreateSalesDocViaSdk("AutoCount.Invoicing.Sales.Invoice.InvoiceCommand", body),
+                                    "/quotations" => CreateSalesDocViaSdk("AutoCount.Invoicing.Sales.Quotation.QuotationCommand", body),
+                                    "/credit-notes" => CreateSalesDocViaSdk("AutoCount.Invoicing.Sales.CreditNote.CreditNoteCommand", body),
+                                    "/purchase-invoices" => CreatePurchaseInvoiceViaSdk(body),
+                                    "/creditors" => CreateCreditorViaSdk(body),
+                                    "/ar-payments" => CreateARPaymentViaSdk(body),
                                     "/stock-adjustments" => CreateStockAdjustmentViaSdk(body),
                                     _ => new { error = "Not found" }
                                 };
